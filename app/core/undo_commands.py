@@ -13,6 +13,7 @@ from dataclasses import replace
 from PySide6.QtGui import QUndoCommand
 
 from core.subtitle_model import Subtitle
+from core.word_timing import word_spans
 from core.subtitle_table_model import (
     SubtitleTableModel, COL_START, COL_END, COL_TEXT
 )
@@ -136,11 +137,17 @@ class SplitSubtitleCommand(QUndoCommand):
             # Split non produce 2 testi validi → no-op
             return
 
-        # Tempo proporzionale alla lunghezza
-        total = len(text.strip()) or 1
-        ratio = len(left_text) / total
-        duration = orig.end - orig.start
-        mid_time = orig.start + duration * ratio
+        # Tempo: inizio della prima parola della seconda metà se si conoscono i tempi
+        # delle parole, altrimenti in proporzione alla lunghezza del testo
+        spans = word_spans(orig) if orig.words else []
+        k = len(left_text.split())
+        if 0 < k < len(spans) and orig.start < spans[k][0] < orig.end:
+            mid_time = spans[k][0]
+        else:
+            total = len(text.strip()) or 1
+            ratio = len(left_text) / total
+            duration = orig.end - orig.start
+            mid_time = orig.start + duration * ratio
 
         # Testo non ancora modificato: ogni metà resta "di Whisper" (parole incerte
         # evidenziate); altrimenti entrambe tengono la trascrizione intera (ortografia).
@@ -148,11 +155,11 @@ class SplitSubtitleCommand(QUndoCommand):
         left = Subtitle(start=orig.start, end=mid_time, text=left_text,
                         confidence=orig.confidence,
                         asr_text=left_text if fresh else orig.asr_text,
-                        uncertain=orig.uncertain)
+                        uncertain=orig.uncertain, words=tuple(spans[:k]))
         right = Subtitle(start=mid_time, end=orig.end, text=right_text,
                          confidence=orig.confidence,
                          asr_text=right_text if fresh else orig.asr_text,
-                         uncertain=orig.uncertain)
+                         uncertain=orig.uncertain, words=tuple(spans[k:]))
 
         self.model.replace_subtitle(self.row, left)
         self.model.insert_subtitle(self.row + 1, right)
@@ -189,6 +196,7 @@ class MergeWithNextCommand(QUndoCommand):
             asr_text=" ".join(t for t in (self._current.asr_text, self._next.asr_text) if t),
             uncertain=self._current.uncertain + tuple(
                 w for w in self._next.uncertain if w not in self._current.uncertain),
+            words=_merged_words(self._current, self._next),
         )
         self.model.remove_subtitle(self.row + 1)
         self.model.replace_subtitle(self.row, merged)
@@ -198,6 +206,41 @@ class MergeWithNextCommand(QUndoCommand):
             return
         self.model.replace_subtitle(self.row, replace(self._current))
         self.model.insert_subtitle(self.row + 1, replace(self._next))
+
+
+def _merged_words(first: Subtitle, second: Subtitle) -> tuple:
+    """Parole di due sottotitoli uniti (vuoto se nessuno dei due le ha)."""
+    if not first.words and not second.words:
+        return ()
+    return tuple(word_spans(first)) + tuple(word_spans(second))
+
+
+def shifted_words(words: tuple, delta: float) -> tuple:
+    """Parole spostate di ``delta`` secondi (il sottotitolo si sposta tutto insieme)."""
+    return tuple((round(a + delta, 3), round(b + delta, 3), t) for a, b, t in words)
+
+
+class ShiftWordsCommand(QUndoCommand):
+    """Sposta di ``delta`` secondi le parole di un sottotitolo spostato tutto insieme
+    (inizio e fine cambiati della stessa quantità): restano sulle stesse sillabe."""
+
+    def __init__(self, model: SubtitleTableModel, row: int, delta: float):
+        super().__init__("Sposta parole")
+        self.model = model
+        self.row = row
+        self.delta = delta
+
+    def _apply(self, delta: float):
+        sub = self.model.subtitle_at(self.row)
+        if sub is not None and sub.words:
+            self.model.replace_subtitle(self.row, replace(sub, words=shifted_words(sub.words,
+                                                                                   delta)))
+
+    def redo(self):
+        self._apply(self.delta)
+
+    def undo(self):
+        self._apply(-self.delta)
 
 
 class ReplaceAllCommand(QUndoCommand):
@@ -266,7 +309,9 @@ class MoveSubtitleCommand(QUndoCommand):
         self.model.remove_subtitle(self.row)
         start, end = self._times
         self.new_row = _sorted_row(self.model, start)
-        self.model.insert_subtitle(self.new_row, replace(self._old, start=start, end=end))
+        self.model.insert_subtitle(self.new_row, replace(
+            self._old, start=start, end=end,
+            words=shifted_words(self._old.words, start - self._old.start)))
 
     def undo(self):
         self.model.remove_subtitle(self.new_row)

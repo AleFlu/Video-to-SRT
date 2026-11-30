@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
+# Parola con i suoi tempi: (inizio, fine, testo), secondi assoluti nel media
+WordTiming = Tuple[float, float, str]
+
 
 def is_unedited(text: str, asr_text: str) -> bool:
     """True se il testo è ancora quello della trascrizione (a meno degli spazi)."""
@@ -28,6 +31,10 @@ class Subtitle:
     # sono segnalate dal controllo ortografico. Vuoti per sottotitoli importati.
     asr_text: str = ""
     uncertain: Tuple[str, ...] = ()
+    # Parole con i tempi della trascrizione (evidenziazione nei reel, personaggi nei film).
+    # Si leggono con ``core.word_timing.word_spans``, che le riallinea al testo e ai tempi
+    # attuali; vuoto per sottotitoli importati o creati a mano.
+    words: Tuple[WordTiming, ...] = ()
 
     @property
     def unedited(self) -> bool:
@@ -46,6 +53,8 @@ class Subtitle:
             d["asr_text"] = self.asr_text
         if self.uncertain:
             d["uncertain"] = list(self.uncertain)
+        if self.words:
+            d["words"] = [[round(a, 3), round(b, 3), t] for a, b, t in self.words]
         return d
 
     @classmethod
@@ -71,7 +80,23 @@ class Subtitle:
         uncertain = (tuple(str(w) for w in raw_unc if isinstance(w, str))
                      if isinstance(raw_unc, (list, tuple)) else ())
         return cls(start=start, end=end, text=text, confidence=confidence,
-                   asr_text=asr_text, uncertain=uncertain)
+                   asr_text=asr_text, uncertain=uncertain, words=_parse_words(d.get("words")))
+
+
+def _parse_words(raw) -> Tuple[WordTiming, ...]:
+    """Parole da ``[[inizio, fine, testo], ...]``; le voci non valide si scartano."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out = []
+    for item in raw:
+        try:
+            a, b, t = item
+            a, b = float(a), float(b)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(t, str) and t.strip() and b >= a:
+            out.append((a, b, t.strip()))
+    return tuple(out)
 
 
 @dataclass

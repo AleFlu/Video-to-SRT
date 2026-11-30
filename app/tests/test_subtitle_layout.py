@@ -326,7 +326,8 @@ def test_segment_empty():
 
 def test_segment_single_word():
     subs = sl.segment(_words([(" ciao.", 1.0, 1.4, 0.7)]), set())
-    assert subs == [{"start": 1.0, "end": 1.4, "text": "ciao.", "confidence": 0.7}]
+    assert subs == [{"start": 1.0, "end": 1.4, "text": "ciao.", "confidence": 0.7,
+                     "words": ((1.0, 1.4, "ciao."),)}]
 
 
 def test_segment_never_ends_on_article():

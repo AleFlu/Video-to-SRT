@@ -33,6 +33,7 @@ app/                          # tutta l'applicazione
 │   ├── subtitle_render.py    # disegno dei sottotitoli sul video: uno solo per anteprima e burn-in
 │   ├── spelling.py           # ortografia italiana (pyspellchecker) e parole incerte di Whisper
 │   ├── timing_edit.py        # regole per cambiare i tempi a mano (trascinamento, tasti I/O)
+│   ├── word_timing.py        # tempi delle parole di un sottotitolo, riallineati a testo e tempi attuali
 │   ├── audio_player.py       # player/anteprima audio
 │   └── constants.py
 ├── ui/                       # interfaccia
@@ -201,6 +202,12 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   Il disegno è `core.subtitle_render`, lo stesso dell'anteprima dell'editor: l'anteprima lo
   porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
   aggiunge lì e vale per entrambi.
+- **Parole con i tempi** (`Subtitle.words`, `core.word_timing`): la trascrizione salva le parole
+  di Whisper `(inizio, fine, testo)` in ogni sottotitolo (`.v2srt` compreso). Non si leggono
+  direttamente: `word_spans(sub)` le riallinea al testo e ai tempi attuali (parole cambiate
+  o nuove prendono il tempo libero in proporzione ai caratteri). Dividi taglia all'inizio
+  della prima parola della seconda metà; unisci concatena; spostare tutto il sottotitolo
+  (trascinamento, `move_subtitle`) sposta anche le parole (`ShiftWordsCommand`).
 - **Parole incerte e ortografia** (`core.spelling`): ogni sottotitolo trascritto porta
   `asr_text` (testo di Whisper) e `uncertain` (parole con probabilità < `UNCERTAIN_PROB` 0,5).
   Le incerte si evidenziano solo finché `text == asr_text` (nessuno stato da azzerare: l'undo

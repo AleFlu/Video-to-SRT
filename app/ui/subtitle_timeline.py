@@ -44,7 +44,8 @@ from core.subtitle_table_model import (
 from core.transcription_config import active_readability
 from core.undo_commands import (
     EditFieldCommand, DeleteSubtitleCommand, InsertSubtitleCommand, MergeWithNextCommand,
-    MoveSubtitleCommand, ReplaceAllCommand, SplitSubtitleCommand, SwapTextsCommand,
+    MoveSubtitleCommand, ReplaceAllCommand, ShiftWordsCommand, SplitSubtitleCommand,
+    SwapTextsCommand,
 )
 from core.audio_player import AudioPlayer
 from core.spelling import SPELLER
@@ -1141,10 +1142,17 @@ class SubtitleTimeline(QWidget):
             label = "Sposta sottotitolo"
         else:
             label = "Modifica inizio" if edits[0][0] == COL_START else "Modifica fine"
+        # spostato tutto insieme (prima dei comandi: il modello cambia il sottotitolo sul
+        # posto): le parole seguono il sottotitolo
+        delta = start - sub.start
+        shift_words = (len(edits) == 2 and bool(sub.words)
+                       and abs((end - sub.end) - delta) < 0.0005)
         self.undo_stack.beginMacro(label)
         for col, old, new in edits:
             self.undo_stack.push(EditFieldCommand(self.model, row, col, f"{old:.3f}",
                                                   f"{new:.3f}", label))
+        if shift_words:
+            self.undo_stack.push(ShiftWordsCommand(self.model, row, delta))
         self.undo_stack.endMacro()
         if row != self._current_row():
             self.view.selectRow(row)

@@ -541,7 +541,7 @@ def _build_subtitles(raw_segments: Sequence[Any], rules: LayoutRules,
                      audio_end: Optional[float], italian: bool,
                      light_punct: bool = False) -> List[Dict]:
     """Segmenti Whisper → sottotitoli definitivi ``{"start", "end", "text", "confidence",
-    "uncertain", "asr_text"}``.
+    "uncertain", "asr_text", "words"}``.
 
     ``core.subtitle_layout.layout`` decide divisione, testo e tempi (regole Netflix
     italiane); qui si aggiunge solo la correzione del code-switching se la lingua

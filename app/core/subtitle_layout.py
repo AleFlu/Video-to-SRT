@@ -803,13 +803,14 @@ def _capitalize_first(text: str) -> str:
 
 def segment(words: Sequence[Word], boundaries: Set[int],
             rules: LayoutRules = LayoutRules()) -> List[Dict]:
-    """Divide le parole in sottotitoli ``{"start", "end", "text", "confidence"}``.
+    """Divide le parole in sottotitoli ``{"start", "end", "text", "confidence", "words"}``.
 
     ``start``/``end`` sono inizio della prima parola e fine dell'ultima (i tempi
     definitivi li calcola ``time_subtitles``); ``text`` è già corretto con
     ``fix_typography`` ma non va a capo; ``confidence`` è la probabilità minima delle
     parole. Ogni testo sta in ``max_lines`` righe da ``max_chars_per_line`` dopo
-    ``wrap_lines`` (salvo una singola parola più lunga del limite).
+    ``wrap_lines`` (salvo una singola parola più lunga del limite). ``words`` sono le parole
+    di Whisper con i loro tempi, ``(inizio, fine, testo)``: base di ``core.word_timing``.
 
     Priorità dei tagli: fine frase, punteggiatura di proposizione, pausa ≥ 0,4 s, prima di
     congiunzione/preposizione (meglio se su una pausa); i confini dei segmenti Whisper sono
@@ -839,6 +840,8 @@ def segment(words: Sequence[Word], boundaries: Set[int],
                 "end": max(w.end for w in part),
                 "text": text,
                 "confidence": min(w.probability for w in part),
+                "words": tuple((round(w.start, 3), round(w.end, 3), w.text.strip())
+                               for w in part if w.text.strip()),
             }
             uncertain = uncertain_tokens(
                 w.text for w in part if not w.synthetic and w.probability < UNCERTAIN_PROB)
