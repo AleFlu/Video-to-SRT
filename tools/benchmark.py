@@ -9,9 +9,16 @@ Riferimenti facoltativi in ``<cartella>/riferimenti/`` (vedi il LEGGIMI lì):
 contare. Con un riferimento si calcola il WER (parole sbagliate, mancanti o in più sul
 totale delle parole giuste).
 
+Con un riferimento misura anche la punteggiatura (punti e punti di domanda, virgole: F1
+sulle parole allineate) e le maiuscole sbagliate, e separa il WER dei primi 30 s (dove agisce
+il prompt iniziale) da quello del resto. ``--prompt`` sceglie il prompt iniziale da provare;
+``--riassunto`` mette a confronto più esecuzioni già salvate.
+
 Uso, dalla cartella ``app``:
     ../.venv/bin/python ../tools/benchmark.py <cartella clip> prima.json
     ../.venv/bin/python ../tools/benchmark.py <cartella clip> dopo.json --confronta prima.json
+    ../.venv/bin/python ../tools/benchmark.py <cartella clip> b.json --prompt esempio
+    ../.venv/bin/python ../tools/benchmark.py --riassunto a.json b.json c.json
 """
 
 from __future__ import annotations
@@ -22,11 +29,22 @@ import os
 import re
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".mp3", ".wav", ".m4a"}
+PROMPT_WINDOW_S = 30.0
+
+# Prompt "di esempio": Whisper non segue istruzioni, continua il testo che lo precede
+# imitandone lo stile. Qui lo stile voluto: punteggiatura, apostrofi, accenti, "Sì",
+# maiuscole dei nomi, anglicismi lasciati in inglese.
+EXAMPLE_PROMPT = (
+    "Sì, c'è un'altra cosa da dire. L'uomo è arrivato ieri sera e Marco l'ha cercato su "
+    "Google. Com'è andata? Bene, abbiamo parlato del deploy, del framework e dei trend sui "
+    "social media. Perché no? È un'idea che può funzionare, però serve più tempo!"
+)
 
 
 def words(text: str) -> list:
@@ -34,17 +52,97 @@ def words(text: str) -> list:
     return re.findall(r"\w+", text.lower())
 
 
-def wer(ref: list, hyp: list) -> float:
-    """Distanza di modifica tra liste di parole, sul numero di parole del riferimento."""
-    if not ref:
-        return 0.0 if not hyp else 1.0
+def edits(ref: list, hyp: list) -> int:
+    """Distanza di modifica tra liste di parole (sostituite, mancanti, in più)."""
     prev = list(range(len(hyp) + 1))
     for i, r in enumerate(ref, 1):
         cur = [i] + [0] * len(hyp)
         for j, h in enumerate(hyp, 1):
             cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (r != h))
         prev = cur
-    return prev[-1] / len(ref)
+    return prev[-1]
+
+
+def wer(ref: list, hyp: list) -> float:
+    """Distanza di modifica sul numero di parole del riferimento."""
+    if not ref:
+        return 0.0 if not hyp else 1.0
+    return edits(ref, hyp) / len(ref)
+
+
+def tokens(text: str) -> list:
+    """Parole con la punteggiatura che le segue e la maiuscola: (parola, segno, maiuscola).
+
+    Segno: "." (anche ! ; : …), "?" o "," — None se dopo la parola non c'è punteggiatura.
+    """
+    found = list(re.finditer(r"\w+", text))
+    out = []
+    for k, m in enumerate(found):
+        gap = text[m.end():found[k + 1].start() if k + 1 < len(found) else len(text)]
+        mark = None
+        for ch in gap:
+            if ch == "?":
+                mark = "?"
+            elif ch in ".!;:…":
+                mark = "."
+            elif ch == ",":
+                mark = ","
+            if mark:
+                break
+        out.append((m.group().lower(), mark, m.group()[0].isupper()))
+    return out
+
+
+def align(ref: list, hyp: list) -> list:
+    """Coppie (i, j) di parole uguali nell'allineamento a distanza minima."""
+    n, m = len(ref), len(hyp)
+    d = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        d[i][0] = i
+    for j in range(m + 1):
+        d[0][j] = j
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1,
+                          d[i - 1][j - 1] + (ref[i - 1] != hyp[j - 1]))
+    pairs, i, j = [], n, m
+    while i > 0 and j > 0:
+        if ref[i - 1] == hyp[j - 1] and d[i][j] == d[i - 1][j - 1]:
+            pairs.append((i - 1, j - 1))
+            i, j = i - 1, j - 1
+        elif d[i][j] == d[i - 1][j - 1] + 1:
+            i, j = i - 1, j - 1
+        elif d[i][j] == d[i - 1][j] + 1:
+            i -= 1
+        else:
+            j -= 1
+    return pairs[::-1]
+
+
+def style_counts(ref_text: str, hyp_text: str) -> dict:
+    """Punteggiatura e maiuscole sulle parole che riferimento e trascrizione hanno in comune.
+
+    Per "punti" (. e ?, il ? deve essere un ?) e "virgole": [giusti, nel riferimento, nella
+    trascrizione]; "maiuscole": [sbagliate, parole confrontate].
+    """
+    r, h = tokens(ref_text), tokens(hyp_text)
+    out = {"punti": [0, 0, 0], "virgole": [0, 0, 0], "maiuscole": [0, 0]}
+    for i, j in align([w for w, _, _ in r], [w for w, _, _ in h]):
+        _, rm, rc = r[i]
+        _, hm, hc = h[j]
+        for key, marks in (("punti", (".", "?")), ("virgole", (",",))):
+            c = out[key]
+            c[0] += rm in marks and rm == hm
+            c[1] += rm in marks
+            c[2] += hm in marks
+        out["maiuscole"][0] += rc != hc
+        out["maiuscole"][1] += 1
+    return out
+
+
+def f1(c: list) -> float:
+    """F1 da [giusti, nel riferimento, nella trascrizione]."""
+    return 2 * c[0] / (c[1] + c[2]) if c[1] + c[2] else 1.0
 
 
 def ignored_ranges(path: Path) -> list:
@@ -58,25 +156,60 @@ def ignored_ranges(path: Path) -> list:
     return out
 
 
-def counted_text(subs, ranges) -> list:
-    """Parole dei sottotitoli il cui centro non cade in un tratto da ignorare."""
+def counted_subs(subs, ranges, lo: float = 0.0, hi: float = float("inf")) -> str:
+    """Testo dei sottotitoli con il centro tra ``lo`` e ``hi`` e fuori dai tratti da ignorare."""
     kept = []
     for start, end, text in subs:
         mid = (start + end) / 2
-        if not any(a <= mid <= b for a, b in ranges):
-            kept.extend(words(text))
-    return kept
+        if lo <= mid < hi and not any(a <= mid <= b for a, b in ranges):
+            kept.append(text)
+    return " ".join(kept)
 
 
-def run(folder: Path, model: str) -> dict:
-    import engine
-    from core.srt_io import parse_srt
+def counted_text(subs, ranges) -> list:
+    """Parole dei sottotitoli il cui centro non cade in un tratto da ignorare."""
+    return words(counted_subs(subs, ranges))
+
+
+def prompt_window_end(good) -> float:
+    """Fine della zona del prompt iniziale: dopo l'ultima frase del riferimento che comincia
+    nei primi 30 s (taglio in una pausa, non a metà frase)."""
+    ends = [e for s, e, _ in good if s < PROMPT_WINDOW_S]
+    return max(ends) + 0.3 if ends else PROMPT_WINDOW_S
+
+
+def reference_counts(good, rows, ranges) -> dict:
+    """Conteggi grezzi rispetto al riferimento, sommabili tra clip."""
+    cut = prompt_window_end(good)
+    counts = {}
+    for key, lo, hi in (("tutto", 0.0, float("inf")), ("inizio", 0.0, cut),
+                        ("resto", cut, float("inf"))):
+        ref = words(counted_subs(good, ranges, lo, hi))
+        counts[key] = [edits(ref, words(counted_subs(rows, ranges, lo, hi))), len(ref)]
+    counts.update(style_counts(counted_subs(good, ranges), counted_subs(rows, ranges)))
+    return counts
+
+
+def make_config(model: str, prompt: str):
+    """Configurazione predefinita dell'app con il prompt iniziale scelto per l'italiano."""
     from core.transcription_config import TranscriptionConfig
 
     config = TranscriptionConfig(model_size=model)
+    if prompt == "attuale":
+        return config
+    prompts = () if prompt == "nessuno" else (("it", EXAMPLE_PROMPT),)
+    return replace(config, decoding=replace(config.decoding, initial_prompts=prompts))
+
+
+def run(folder: Path, model: str, prompt: str = "attuale") -> dict:
+    import engine
+    from core.srt_io import parse_srt
+
+    config = make_config(model, prompt)
     t0 = time.perf_counter()
     engine._get_or_load_model(model)
-    result = {"model": model, "load_s": round(time.perf_counter() - t0, 1), "clips": {}}
+    result = {"model": model, "prompt": prompt,
+              "load_s": round(time.perf_counter() - t0, 1), "clips": {}}
     refs = folder / "riferimenti"
     for clip in sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTS):
         t = time.perf_counter()
@@ -93,6 +226,7 @@ def run(folder: Path, model: str) -> dict:
             ranges = ignored_ranges(refs / f"{clip.stem}.ignora.txt")
             good = [(s.start, s.end, s.text) for s in parse_srt(str(ref))]
             entry["wer"] = round(wer(counted_text(good, ranges), counted_text(rows, ranges)), 4)
+            entry["conti"] = reference_counts(good, rows, ranges)
         result["clips"][clip.name] = entry
         extra = f"  WER {entry['wer']:.1%}" if "wer" in entry else ""
         print(f"{secs:7.1f} s  {len(rows):3d} sottotitoli  {clip.name}{extra}", flush=True)
@@ -123,18 +257,58 @@ def compare(before: dict, after: dict) -> bool:
     return same_all
 
 
+def totals(result: dict) -> dict:
+    """Somma dei conteggi di tutte le clip con riferimento."""
+    tot: dict = {}
+    for clip in result["clips"].values():
+        for key, vals in clip.get("conti", {}).items():
+            tot[key] = [a + b for a, b in zip(tot.get(key, [0] * len(vals)), vals)]
+    return tot
+
+
+def summary(runs: list) -> None:
+    """Tabella con una colonna per esecuzione: WER, zona del prompt, punteggiatura."""
+    tots = [totals(r) for r in runs]
+    rows = [("WER totale", lambda t: t["tutto"][0] / t["tutto"][1]),
+            ("WER primi 30 s", lambda t: t["inizio"][0] / t["inizio"][1]),
+            ("WER resto", lambda t: t["resto"][0] / t["resto"][1]),
+            ("F1 punti e ?", lambda t: f1(t["punti"])),
+            ("F1 virgole", lambda t: f1(t["virgole"])),
+            ("maiuscole sbagliate", lambda t: t["maiuscole"][0] / t["maiuscole"][1])]
+    print(f"{'':22s}" + "".join(f"{r.get('prompt', '?'):>12s}" for r in runs))
+    for label, fn in rows:
+        cells = []
+        for t in tots:
+            try:
+                cells.append(f"{fn(t):12.1%}")
+            except (KeyError, ZeroDivisionError):
+                cells.append(f"{'—':>12s}")
+        print(f"{label:22s}" + "".join(cells))
+    print(f"{'parole nel riferimento':22s}"
+          + "".join(f"{t.get('tutto', [0, 0])[1]:12d}" for t in tots))
+    print(f"{'tempo totale':22s}" + "".join(f"{r['total_s']:11.0f}s" for r in runs))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cartella", type=Path)
-    ap.add_argument("uscita", type=Path)
+    ap.add_argument("cartella", type=Path, nargs="?")
+    ap.add_argument("uscita", type=Path, nargs="?")
     ap.add_argument("--modello", default="large-v3")
+    ap.add_argument("--prompt", choices=("attuale", "esempio", "nessuno"), default="attuale",
+                    help="prompt iniziale italiano: quello dell'app, uno di esempio, nessuno")
     ap.add_argument("--confronta", type=Path, help="JSON di un'esecuzione precedente")
+    ap.add_argument("--riassunto", type=Path, nargs="+", help="JSON da mettere a confronto")
     args = ap.parse_args()
+    if args.riassunto:
+        summary([json.loads(p.read_text(encoding="utf-8")) for p in args.riassunto])
+        return 0
+    if not (args.cartella and args.uscita):
+        ap.error("servono cartella e file di uscita (oppure --riassunto)")
     args.cartella, args.uscita = args.cartella.resolve(), args.uscita.resolve()
     if args.confronta:
         args.confronta = args.confronta.resolve()
     os.chdir(Path(__file__).resolve().parent.parent / "app")
-    result = run(args.cartella, args.modello)
+    result = run(args.cartella, args.modello, args.prompt)
     args.uscita.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     if args.confronta:
         return 0 if compare(json.loads(args.confronta.read_text(encoding="utf-8")), result) else 1
