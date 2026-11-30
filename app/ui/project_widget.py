@@ -37,6 +37,8 @@ from core import export_formats
 from core.burn_in import BurnInWorker
 from core.subtitle_model import SubtitleProject
 from core.v2srt_io import load_project, is_v2srt, save_project, EXTENSION as V2SRT_EXT
+from core import subtitle_render
+from core.word_timing import word_spans
 from ui.home_widget import HomeWidget
 from ui.progress_widget import ProgressWidget
 from ui.result_widget import ResultWidget
@@ -239,6 +241,7 @@ class ProjectWidget(QWidget):
         self.export_tab.export_ass_requested.connect(self._on_tab_export_ass)
         self.export_tab.save_v2srt_requested.connect(self._on_tab_save_v2srt)
         self.export_tab.export_video_requested.connect(self._on_tab_export_video)
+        self.export_tab.caption_style_changed.connect(self._set_caption_style)
 
     # ── Tab switching ──────────────────────────────────────────────────────────
 
@@ -313,6 +316,7 @@ class ProjectWidget(QWidget):
         # Configurazione completa (parametri avanzati inclusi), ricordata come ultima usata
         config = self.home.current_config()
         write_config(QSettings("VideoSRT", "v2"), config, self.home.config_name())
+        self._pending_format = config.readability.subtitle_format
         self._go_progress()
         self._set_title(Path(source_path).stem)
         self.status_text.emit("Trascrizione in corso…")
@@ -324,6 +328,8 @@ class ProjectWidget(QWidget):
         self._editor_loaded = False
 
         self.project.load_from_segments(segments, source_path)
+        self._set_caption_style(
+            subtitle_render.default_caption_style(getattr(self, "_pending_format", "")))
 
         n = len(segments)
         self.status_text.emit(f"{n} sottotitoli · Trascrizione completata")
@@ -410,6 +416,15 @@ class ProjectWidget(QWidget):
         self._segments_raw = [s.to_dict() for s in project.subtitles]
         self._editor_loaded = True
         self.workspace.load_content(project.subtitles, project.source_path)
+        self._set_caption_style(project.caption_style)
+
+    def _set_caption_style(self, key: str) -> None:
+        """Stile dei sottotitoli sul video del progetto: anteprima, tab Esportazione e video
+        esportato (salvato nel .v2srt)."""
+        key = subtitle_render.caption_style(key).key
+        self.project.caption_style = key
+        self.workspace.preview.set_caption_style(key)
+        self.export_tab.set_caption_style(key)
 
     def _load_srt(self, path: str):
         if not self.confirm_discard_changes():
@@ -552,8 +567,10 @@ class ProjectWidget(QWidget):
 
         if self._burn_worker is not None:
             return
-        cues = [(s.start, s.end, s.text) for s in self.export_tab.current_subtitles()
-                if s.text.strip()]
+        subs = [s for s in self.export_tab.current_subtitles() if s.text.strip()]
+        cues = [(s.start, s.end, s.text) for s in subs]
+        words = [word_spans(s) for s in subs]
+        caption = subtitle_render.caption_style(self.project.caption_style)
         if not cues:
             QMessageBox.warning(self, "Nessun sottotitolo",
                                 "Non ci sono sottotitoli da imprimere nel video.")
@@ -588,7 +605,7 @@ class ProjectWidget(QWidget):
         dlg.setAutoReset(False)
         dlg.setMinimumDuration(0)
         dlg.setValue(0)
-        worker = BurnInWorker(src, cues, path)
+        worker = BurnInWorker(src, cues, path, caption=caption, words=words)
         self._burn_worker, self._burn_dialog = worker, dlg
         worker.progress.connect(lambda v: dlg.setValue(int(v * 1000)))
         worker.done.connect(self._on_burn_done)
@@ -713,6 +730,7 @@ class ProjectWidget(QWidget):
         # seconda conferma per modifiche ormai scartate
         self.workspace.timeline.load_subtitles([])
         self.workspace.mark_saved()
+        self._set_caption_style("")
 
     def confirm_discard_changes(self) -> bool:
         """

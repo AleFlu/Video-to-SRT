@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from core import subtitle_render
 from core.subtitle_model import Subtitle
+from core.word_timing import active_word, word_spans
 from core.audio_player import AudioPlayer
 from core.constants import SUPPORTED_VIDEO_EXTS
 from ui.waveform_widget import WaveformWidget
@@ -119,7 +120,8 @@ class PreviewArea(QWidget):
 
         # Sottotitoli correnti per l'overlay video
         self._overlay_subs: List[Subtitle] = []
-        self._overlay_index: list = []    # [(start, end, testo)] ordinati per start
+        self._overlay_index: list = []    # [(start, end, testo, parole)] ordinati per start
+        self._caption = subtitle_render.caption_style(None)
         self._overlay_starts: list = []
         self._media_path: str = ""
         self._mode: str = MODE_EMPTY
@@ -422,8 +424,19 @@ class PreviewArea(QWidget):
 
     def _set_overlay_subs(self, subs: List[Subtitle]):
         self._overlay_subs = list(subs)
-        self._overlay_index = sorted((s.start, s.end, s.text.strip()) for s in self._overlay_subs)
+        self._overlay_index = sorted(
+            ((s.start, s.end, s.text.strip(), word_spans(s)) for s in self._overlay_subs),
+            key=lambda e: (e[0], e[1]))
         self._overlay_starts = [e[0] for e in self._overlay_index]
+
+    def set_caption_style(self, key: str) -> None:
+        """Stile dei sottotitoli sul video (``core.subtitle_render.CAPTION_STYLES``), uguale
+        a quello del video esportato."""
+        self._caption = subtitle_render.caption_style(key)
+        for view in (self._video_player_view, self._subtitle_overlay):
+            if view is not None:
+                view.set_caption_style(self._caption)
+        self._update_subtitle_overlay(self.player.position())
 
     def set_subtitles(self, subs: List[Subtitle], severity: List[str]):
         self._set_overlay_subs(subs)
@@ -506,6 +519,7 @@ class PreviewArea(QWidget):
     def _switch_video_output(self, view: "_VideoPlayerView"):
         """Sposta l'uscita video (e l'overlay) su `view`; in pausa ridisegna il fotogramma."""
         self._subtitle_overlay = view
+        view.set_caption_style(self._caption)
         try:
             self.player._player.setVideoOutput(view.video_item())
         except Exception:  # noqa: BLE001
@@ -531,15 +545,17 @@ class PreviewArea(QWidget):
             return
 
         pos_s = ms / 1000.0
-        text = ""
+        text, active = "", -1
         i = bisect.bisect_right(self._overlay_starts, pos_s) - 1
         for j in range(i, max(-1, i - 3), -1):   # O(log N); tollera sovrapposizioni
-            start, end, txt = self._overlay_index[j]
+            start, end, txt, spans = self._overlay_index[j]
             if start <= pos_s <= end:
                 text = txt
+                if self._caption.highlight:
+                    active = max(0, active_word(spans, pos_s))
                 break
 
-        self._subtitle_overlay.set_text(text)
+        self._subtitle_overlay.set_text(text, active)
 
     # ── Utility ────────────────────────────────────────────────────────────────
 
@@ -561,6 +577,8 @@ class _VideoPlayerView(QGraphicsView):
         from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 
         self._subtitle_text = ""
+        self._active_word = -1
+        self._caption = subtitle_render.caption_style(None)
 
         # Scena e item video
         self._scene = QGraphicsScene(self)
@@ -589,10 +607,16 @@ class _VideoPlayerView(QGraphicsView):
         """Restituisce il QGraphicsVideoItem da passare a setVideoOutput()."""
         return self._vitem
 
-    def set_text(self, text: str):
-        """Aggiorna il testo del sottotitolo overlay."""
-        if text != self._subtitle_text:
+    def set_text(self, text: str, active: int = -1):
+        """Aggiorna il testo del sottotitolo overlay e la parola evidenziata (-1 nessuna)."""
+        if text != self._subtitle_text or active != self._active_word:
             self._subtitle_text = text
+            self._active_word = active
+            self.viewport().update()
+
+    def set_caption_style(self, caption: "subtitle_render.CaptionStyle"):
+        if caption != self._caption:
+            self._caption = caption
             self.viewport().update()
 
     def resizeEvent(self, event):
@@ -633,7 +657,7 @@ class _VideoPlayerView(QGraphicsView):
         p = QPainter(vp)
         try:
             subtitle_render.paint_on_view(p, self._subtitle_text, vp.width(), vp.height(),
-                                          self.frame_size())
+                                          self.frame_size(), self._caption, self._active_word)
         finally:
             p.end()
 

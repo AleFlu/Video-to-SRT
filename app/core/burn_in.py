@@ -26,7 +26,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 from PySide6.QtCore import QThread, Signal
 
 import platform_support
-from core.subtitle_render import render_subtitle
+from core.subtitle_model import WordTiming
+from core.subtitle_render import CaptionStyle, render_subtitle
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,28 @@ def probe(ffmpeg: str, path: str) -> VideoInfo:
 # ── Sequenza delle immagini ──────────────────────────────────────────────────
 
 Cue = Tuple[float, float, str]
+# Immagine da mostrare: (inizio, fine, testo, parola evidenziata o -1)
+Frame = Tuple[float, float, str, int]
+
+
+def caption_frames(cues: Sequence[Cue], caption: Optional[CaptionStyle] = None,
+                   words: Optional[Sequence[Sequence[WordTiming]]] = None) -> List[Frame]:
+    """Le immagini da sovrapporre. Senza evidenziazione una per sottotitolo; con lo stile
+    "parola evidenziata" e i tempi delle parole (``words[i]`` per ``cues[i]``, come da
+    ``core.word_timing.word_spans``) una per parola: dall'inizio della parola all'inizio
+    della successiva (la prima dall'inizio del sottotitolo, l'ultima fino alla fine)."""
+    frames: List[Frame] = []
+    for i, (start, end, text) in enumerate(cues):
+        spans = list(words[i]) if words is not None and i < len(words) else []
+        if not (caption and caption.highlight and spans):
+            frames.append((start, end, text, -1))
+            continue
+        for k, (a, _b, _t) in enumerate(spans):
+            s = start if k == 0 else max(start, a)
+            e = end if k == len(spans) - 1 else min(end, spans[k + 1][0])
+            if e > s:
+                frames.append((s, e, text, k))
+    return frames
 
 
 def overlay_timeline(cues: Sequence[Cue], duration: float) -> List[Tuple[Optional[int], float]]:
@@ -116,7 +139,7 @@ def overlay_timeline(cues: Sequence[Cue], duration: float) -> List[Tuple[Optiona
     out: List[Tuple[Optional[int], float]] = []
     t = 0.0
     for i in order:
-        start, end, text = cues[i]
+        start, end, text = cues[i][:3]
         start = max(t, float(start))
         end = min(float(end), duration) if duration > 0 else float(end)
         if not text.strip() or end - start < _MIN_SEGMENT_S:
@@ -136,8 +159,10 @@ def _concat_quote(path: Path) -> str:
 
 
 def write_overlay_sequence(cues: Sequence[Cue], info: VideoInfo, folder: Path,
-                           cancel_event: Optional[threading.Event] = None) -> Path:
-    """Disegna i sottotitoli in ``folder`` e scrive l'elenco per il concat demuxer."""
+                           cancel_event: Optional[threading.Event] = None,
+                           caption: Optional[CaptionStyle] = None) -> Path:
+    """Disegna i sottotitoli in ``folder`` e scrive l'elenco per il concat demuxer.
+    ``cues`` sono ``(inizio, fine, testo)`` o le immagini di ``caption_frames``."""
     blank = folder / "vuoto.png"
     render_subtitle("", info.width, info.height).save(str(blank), "PNG")
     lines = ["ffconcat version 1.0"]
@@ -150,7 +175,9 @@ def write_overlay_sequence(cues: Sequence[Cue], info: VideoInfo, folder: Path,
         else:
             path = folder / f"sub_{idx:05d}.png"
             if not path.exists():
-                img = render_subtitle(cues[idx][2], info.width, info.height)
+                cue = cues[idx]
+                img = render_subtitle(cue[2], info.width, info.height, caption,
+                                      cue[3] if len(cue) > 3 else -1)
                 if not img.save(str(path), "PNG"):
                     raise BurnInError("Impossibile preparare le immagini dei sottotitoli.")
         lines += [f"file {_concat_quote(path)}", f"duration {dur:.3f}"]
@@ -221,10 +248,14 @@ def _stop(proc: subprocess.Popen) -> None:
 def burn_in(source: str, cues: Sequence[Cue], output: str, *,
             ffmpeg: Optional[str] = None,
             on_progress: Optional[Callable[[float], None]] = None,
-            cancel_event: Optional[threading.Event] = None) -> None:
+            cancel_event: Optional[threading.Event] = None,
+            caption: Optional[CaptionStyle] = None,
+            words: Optional[Sequence[Sequence[WordTiming]]] = None) -> None:
     """Scrive in ``output`` (MP4) il video ``source`` con i sottotitoli ``cues`` impressi.
 
-    ``cues`` = ``(inizio, fine, testo)`` in secondi. ``on_progress`` riceve 0–1.
+    ``cues`` = ``(inizio, fine, testo)`` in secondi; ``caption`` lo stile (predefinito se
+    None) e ``words`` i tempi delle parole di ogni sottotitolo, per lo stile con la parola
+    evidenziata (``caption_frames``). ``on_progress`` riceve 0–1.
     Annullabile con ``cancel_event`` (BurnInCancelled; il file parziale viene rimosso).
     """
     ffmpeg = ffmpeg or ffmpeg_path()
@@ -245,7 +276,8 @@ def burn_in(source: str, cues: Sequence[Cue], output: str, *,
     progress(0.0)
     with tempfile.TemporaryDirectory(prefix="videosrt_burn_") as tmp:
         tmp_dir = Path(tmp)
-        listing = write_overlay_sequence(cues, info, tmp_dir, cancel_event)
+        listing = write_overlay_sequence(caption_frames(cues, caption, words), info, tmp_dir,
+                                         cancel_event, caption)
         progress(0.02)
         encoders = video_encoders(ffmpeg, info)
         for n, encoder in enumerate(encoders):
@@ -331,11 +363,15 @@ class BurnInWorker(QThread):
     failed = Signal(str)
     cancelled = Signal()
 
-    def __init__(self, source: str, cues: Sequence[Cue], output: str, parent=None):
+    def __init__(self, source: str, cues: Sequence[Cue], output: str, parent=None, *,
+                 caption: Optional[CaptionStyle] = None,
+                 words: Optional[Sequence[Sequence[WordTiming]]] = None):
         super().__init__(parent)
         self.source = source
         self.cues = list(cues)
         self.output = output
+        self.caption = caption
+        self.words = [list(w) for w in words] if words is not None else None
         self._cancel = threading.Event()
 
     def request_cancel(self) -> None:
@@ -344,7 +380,8 @@ class BurnInWorker(QThread):
     def run(self) -> None:  # noqa: D401 — override QThread
         try:
             burn_in(self.source, self.cues, self.output,
-                    on_progress=self.progress.emit, cancel_event=self._cancel)
+                    on_progress=self.progress.emit, cancel_event=self._cancel,
+                    caption=self.caption, words=self.words)
         except BurnInCancelled:
             self.cancelled.emit()
         except BurnInError as e:

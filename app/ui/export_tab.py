@@ -20,10 +20,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLayout, QPushButton,
-    QFrame, QSizePolicy, QScrollArea, QStackedWidget, QPlainTextEdit,
+    QFrame, QSizePolicy, QScrollArea, QStackedWidget, QPlainTextEdit, QComboBox,
 )
 
 from core.constants import SUPPORTED_VIDEO_EXTS
+from core.subtitle_render import CAPTION_STYLES, DEFAULT_STYLE
 from core.subtitle_model import Subtitle
 from ui.widgets import ElidedLabel
 from ui import icons, theme
@@ -173,6 +174,7 @@ class ExportTab(QWidget):
     export_ass_requested  = Signal()
     save_v2srt_requested  = Signal()
     export_video_requested = Signal()
+    caption_style_changed = Signal(str)   # chiave di core.subtitle_render.CAPTION_STYLES
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -203,6 +205,7 @@ class ExportTab(QWidget):
         self._panel.btn_ass.clicked.connect(self.export_ass_requested)
         self._panel.btn_v2srt.clicked.connect(self.save_v2srt_requested)
         self._panel.btn_video.clicked.connect(self.export_video_requested)
+        self._panel.style_row.changed.connect(self.caption_style_changed)
 
         self._stack.setCurrentIndex(0)
 
@@ -249,6 +252,50 @@ class ExportTab(QWidget):
 
     def current_subtitles(self) -> List[Subtitle]:
         return self._subtitles
+
+    def set_caption_style(self, key: str) -> None:
+        """Mostra lo stile del progetto (senza emettere ``caption_style_changed``)."""
+        self._panel.style_row.set_style(key)
+
+    def caption_style(self) -> str:
+        return self._panel.style_row.combo.currentData() or DEFAULT_STYLE
+
+
+# ── Stile dei sottotitoli nel video ──────────────────────────────────────────
+
+class _CaptionStyleRow(QWidget):
+    """Riga "Stile dei sottotitoli": come appaiono nel video esportato e nell'anteprima
+    dell'editor (``core.subtitle_render.CAPTION_STYLES``)."""
+
+    changed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("exportStyleRow")
+        self.setFixedHeight(56)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 0, 14, 0)
+        lay.setSpacing(16)
+        title = QLabel("Stile dei sottotitoli")
+        title.setObjectName("exportTitle")
+        lay.addWidget(title)
+        lay.addStretch(1)
+        self.combo = QComboBox()
+        self.combo.setAccessibleName("Stile dei sottotitoli nel video")
+        self.combo.setToolTip("Come appaiono i sottotitoli nel video esportato e "
+                              "nell'anteprima dell'editor")
+        for key, style in CAPTION_STYLES.items():
+            self.combo.addItem(style.label, key)
+        title.setBuddy(self.combo)
+        lay.addWidget(self.combo)
+        self.combo.currentIndexChanged.connect(
+            lambda _i: self.changed.emit(self.combo.currentData() or DEFAULT_STYLE))
+
+    def set_style(self, key: str) -> None:
+        idx = self.combo.findData(key if key in CAPTION_STYLES else DEFAULT_STYLE)
+        self.combo.blockSignals(True)
+        self.combo.setCurrentIndex(max(0, idx))
+        self.combo.blockSignals(False)
 
 
 # ── Placeholder ───────────────────────────────────────────────────────────────
@@ -389,7 +436,8 @@ class _ExportPanel(QWidget):
         # ── Sezione: Video ─────────────────────────────────────────────────────
         self.btn_video = self._row(
             "Video con sottotitoli", _VIDEO_DESC, tag="MP4", icon_name="download")
-        root.addLayout(self._section("Video", [self.btn_video]))
+        self.style_row = _CaptionStyleRow()
+        root.addLayout(self._section("Video", [self.btn_video, self.style_row]))
 
         # ── Sezione: Pubblica direttamente ────────────────────────────────────
         self._btn_youtube = self._row(

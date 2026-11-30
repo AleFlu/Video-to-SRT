@@ -9,6 +9,7 @@ Schema:
   "version": 1,
   "source_path": "/path/al/video.mp4",
   "settings": { ... },           # opzionale (salvato se disponibile)
+  "caption_style": "evidenza",   # opzionale: stile dei sottotitoli sul video
   "subtitles": [
     { "start": 1.23, "end": 4.56, "text": "Ciao mondo" },
     ...
@@ -37,6 +38,8 @@ def save_project(project: SubtitleProject, output_path: str,
         "settings": settings or {},
         "subtitles": [s.to_dict() for s in project.subtitles],
     }
+    if project.caption_style:
+        data["caption_style"] = project.caption_style
     _write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -81,6 +84,8 @@ def load_project(path: str) -> Tuple[SubtitleProject, Dict]:
     project = SubtitleProject()
     project.subtitles = subtitles
     project.source_path = str(data.get("source_path") or "")
+    style = data.get("caption_style")
+    project.caption_style = style if isinstance(style, str) else ""
 
     settings = data.get("settings") or {}
     if not isinstance(settings, dict):

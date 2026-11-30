@@ -249,3 +249,33 @@ def test_real_export_falls_back_when_an_encoder_fails(app, tmp_path, monkeypatch
     progress = []
     b.burn_in(str(src), [(0.0, 0.5, "x")], str(out), on_progress=progress.append)
     assert out.exists() and progress == sorted(progress) and progress[-1] == 1.0
+
+
+def test_frames_one_per_subtitle_without_highlight():
+    cues = [(1.0, 3.0, "ciao a tutti")]
+    words = [[(1.0, 1.4, "ciao"), (1.5, 1.7, "a"), (1.8, 2.4, "tutti")]]
+    assert b.caption_frames(cues, r.CAPTION_STYLES["contorno"], words) == [
+        (1.0, 3.0, "ciao a tutti", -1)]
+    assert b.caption_frames(cues) == [(1.0, 3.0, "ciao a tutti", -1)]
+
+
+def test_frames_one_per_word_with_highlight():
+    cues = [(1.0, 3.0, "ciao a tutti"), (4.0, 5.0, "fine")]
+    words = [[(1.2, 1.4, "ciao"), (1.5, 1.7, "a"), (1.8, 2.4, "tutti")], []]
+    frames = b.caption_frames(cues, r.CAPTION_STYLES["evidenza"], words)
+    assert frames == [(1.0, 1.5, "ciao a tutti", 0), (1.5, 1.8, "ciao a tutti", 1),
+                      (1.8, 3.0, "ciao a tutti", 2), (4.0, 5.0, "fine", -1)]
+    # le immagini per parola coprono il sottotitolo senza buchi
+    timeline = b.overlay_timeline(frames, 6.0)
+    assert [i for i, _d in timeline] == [None, 0, 1, 2, None, 3, None]
+
+
+def test_highlight_frames_draw_the_active_word(app, tmp_path):
+    info = b.VideoInfo(width=270, height=480, duration=3.0, has_audio=False)
+    frames = b.caption_frames([(0.0, 2.0, "ciao tutti")], r.CAPTION_STYLES["evidenza"],
+                              [[(0.0, 0.5, "ciao"), (1.0, 1.5, "tutti")]])
+    listing = b.write_overlay_sequence(frames, info, tmp_path, None,
+                                       r.CAPTION_STYLES["evidenza"])
+    first, second = QImage(str(tmp_path / "sub_00000.png")), QImage(str(tmp_path / "sub_00001.png"))
+    assert first != second
+    assert "sub_00001.png" in listing.read_text(encoding="utf-8")

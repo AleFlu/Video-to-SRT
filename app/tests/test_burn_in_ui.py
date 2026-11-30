@@ -61,9 +61,10 @@ class _FakeWorker(QObject):
     created = []
     outcome = ("done", None)
 
-    def __init__(self, source, cues, output, parent=None):
+    def __init__(self, source, cues, output, parent=None, *, caption=None, words=None):
         super().__init__(parent)
         self.source, self.cues, self.output = source, cues, output
+        self.caption, self.words = caption, words
         self.cancel_requested = False
         _FakeWorker.created.append(self)
 
@@ -167,3 +168,19 @@ def test_export_video_without_ffmpeg_explains(project, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
     pw._on_tab_export_video()
     assert _FakeWorker.created == [] and "ffmpeg" in warned[0]
+
+
+def test_style_chosen_in_export_tab_goes_to_preview_project_and_video(project, monkeypatch):
+    pw, tmp = project
+    combo = pw.export_tab._panel.style_row.combo
+    combo.setCurrentIndex(combo.findData("evidenza"))
+    assert pw.project.caption_style == "evidenza"
+    assert pw.workspace.preview._caption.key == "evidenza"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        lambda *a, **k: (str(tmp / "o.mp4"), ""))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    pw._on_tab_export_video()
+    w = _FakeWorker.created[-1]
+    assert w.caption.key == "evidenza"
+    assert [t for _a, _b, t in w.words[0]] == ["Ciao", "a", "tutti"]

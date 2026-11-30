@@ -144,3 +144,15 @@ def test_save_keeps_confidence_and_is_atomic(tmp_path, project):
     loaded, _ = load_project(str(out))
     assert loaded.subtitles[0].confidence == pytest.approx(0.4)
     assert [p.name for p in out.parent.iterdir()] == ["p.v2srt"]
+
+
+def test_caption_style_is_saved_and_old_projects_have_none(tmp_path):
+    from core.subtitle_model import Subtitle, SubtitleProject
+    from core.v2srt_io import load_project, save_project
+    path = tmp_path / "p.v2srt"
+    save_project(SubtitleProject(subtitles=[Subtitle(0.0, 1.0, "ciao")],
+                                 caption_style="evidenza"), str(path))
+    assert load_project(str(path))[0].caption_style == "evidenza"
+    save_project(SubtitleProject(subtitles=[Subtitle(0.0, 1.0, "ciao")]), str(path))
+    assert "caption_style" not in path.read_text(encoding="utf-8")
+    assert load_project(str(path))[0].caption_style == ""

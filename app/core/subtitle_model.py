@@ -105,6 +105,9 @@ class SubtitleProject:
     source_path: str = ""
     subtitles: List[Subtitle] = field(default_factory=list)
     modified: bool = False
+    # Stile dei sottotitoli sul video (chiave di ``core.subtitle_render.CAPTION_STYLES``;
+    # vuoto = predefinito): anteprima ed esportazione del video
+    caption_style: str = ""
 
     def __post_init__(self):
         # source_path è sempre una stringa (mai None)
@@ -115,6 +118,7 @@ class SubtitleProject:
         self.source_path = ""
         self.subtitles = []
         self.modified = False
+        self.caption_style = ""
 
     def load_from_segments(self, segments: list, source_path: str):
         """Carica i sottotitoli dai segmenti prodotti da engine.transcribe()."""

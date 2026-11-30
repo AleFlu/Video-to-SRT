@@ -201,7 +201,12 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   poi libx264 `veryfast`, `h264_mf`, `mpeg4`: se uno fallisce si prova il successivo.
   Il disegno è `core.subtitle_render`, lo stesso dell'anteprima dell'editor: l'anteprima lo
   porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
-  aggiunge lì e vale per entrambi.
+  aggiunge lì e vale per entrambi. Stili pronti in `CAPTION_STYLES` (classico, grande, contorno,
+  parola evidenziata), scelti nella tab Esportazione e salvati nel progetto
+  (`SubtitleProject.caption_style`, `.v2srt`); un reel parte da "parola evidenziata", un film
+  da "classico". Con la parola evidenziata l'esportazione fa un'immagine per parola
+  (`burn_in.caption_frames`, tempi da `word_timing.word_spans`) e l'anteprima evidenzia la
+  parola al playhead (`word_timing.active_word`).
 - **Parole con i tempi** (`Subtitle.words`, `core.word_timing`): la trascrizione salva le parole
   di Whisper `(inizio, fine, testo)` in ogni sottotitolo (`.v2srt` compreso). Non si leggono
   direttamente: `word_spans(sub)` le riallinea al testo e ai tempi attuali (parole cambiate
