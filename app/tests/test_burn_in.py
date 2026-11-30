@@ -20,6 +20,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from core import burn_in as b
+from core import subtitle_render as r
 
 
 @pytest.fixture(scope="session")
@@ -138,7 +139,7 @@ def test_long_line_wraps_inside_the_frame(app):
     cols = [x for x in range(img.width())
             if any(img.pixelColor(x, y).alpha() > 0 for y in range(0, img.height(), 2))]
     assert cols[0] > 0 and cols[-1] < 639
-    assert len(_opaque_rows(img)) > b.style_for(640, 360).font_px * 2   # più righe
+    assert len(_opaque_rows(img)) > r.style_for(640, 360).font_px * 2   # più righe
 
 
 def test_empty_text_is_fully_transparent(app):
@@ -208,7 +209,7 @@ def test_real_export_burns_subtitles_only_while_they_are_on(app, tmp_path):
     assert out.exists() and progress[-1] == 1.0
     assert progress == sorted(progress)
 
-    style = b.style_for(320, 240)
+    style = r.style_for(320, 240)
     y = 240 - style.bottom_margin - style.pad_v - 2     # dentro il riquadro, sotto il testo
     before = _frame(out, 0.4, tmp_path / "a.png").pixelColor(160, y)
     during = _frame(out, 1.5, tmp_path / "b.png").pixelColor(160, y)

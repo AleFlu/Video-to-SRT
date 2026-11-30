@@ -8,7 +8,8 @@ sotto, a tutta larghezza, per regolare i tempi con più precisione;
 per un file solo audio il monitor si chiude e la forma d'onda occupa tutta la larghezza.
 Senza media il monitor mostra "Nessun file caricato". Il video va a schermo intero con
 i sottotitoli dal pulsante del trasporto o con un doppio clic (Esc, F o doppio clic per
-uscire).
+uscire). I sottotitoli sul video hanno lo stesso disegno del video esportato
+(``core.subtitle_render``): stesse proporzioni, posizione e a capo.
 
 Layout:
   ┌────────────────┬──────────────────────────────────────┐
@@ -28,12 +29,13 @@ from pathlib import Path
 from typing import List
 
 from PySide6.QtCore import QEvent, QObject, Qt, QSettings, QSizeF, Signal
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtGui import QIcon, QPainter
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLayout, QFrame,
     QSizePolicy, QSplitter, QStackedLayout, QGraphicsView, QGraphicsScene, QToolButton,
 )
 
+from core import subtitle_render
 from core.subtitle_model import Subtitle
 from core.audio_player import AudioPlayer
 from core.constants import SUPPORTED_VIDEO_EXTS
@@ -559,15 +561,14 @@ class _VideoPlayerView(QGraphicsView):
         from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 
         self._subtitle_text = ""
-        self._font = QFont()
-        self._font.setPixelSize(16)
-        self._font.setWeight(QFont.Normal)
 
         # Scena e item video
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self._vitem = QGraphicsVideoItem()
         self._scene.addItem(self._vitem)
+        # La risoluzione del video arriva dopo il caricamento: il sottotitolo va ridisegnato
+        self._vitem.nativeSizeChanged.connect(lambda _size: self.viewport().update())
 
         # Stile view: niente bordi, sfondo "video" (nero in entrambi i temi)
         self._apply_palette()
@@ -615,73 +616,26 @@ class _VideoPlayerView(QGraphicsView):
         self._vitem.setPos(0, 0)
         self.setSceneRect(0, 0, w, h)
 
+    def frame_size(self) -> tuple:
+        """Risoluzione originale del video, come si vede (0, 0 se non è ancora nota)."""
+        size = self._vitem.nativeSize()
+        if not size.isValid() or size.width() <= 0 or size.height() <= 0:
+            return (0, 0)
+        return (round(size.width()), round(size.height()))
+
     def paintEvent(self, event):
         # Prima disegna il video (la scena)
         super().paintEvent(event)
-
-        # Poi disegna il testo in overlay se presente
         if not self._subtitle_text:
             return
-
-        p = QPainter(self.viewport())
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.TextAntialiasing)
-        font = QFont(self._font)
-        font.setPixelSize(max(16, int(self.viewport().height() * 0.045)))
-        p.setFont(font)
-
-        fm = QFontMetrics(font)
-        vp_w = self.viewport().width()
-        vp_h = self.viewport().height()
-        padding_h = 12
-        padding_v = 5
-        max_text_w = int(vp_w * 0.88)
-
-        # Wrapping manuale
-        lines: list[str] = []
-        for raw_line in self._subtitle_text.splitlines():
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
-            words = raw_line.split()
-            current = ""
-            for word in words:
-                test = (current + " " + word).strip()
-                if fm.horizontalAdvance(test) <= max_text_w - padding_h * 2:
-                    current = test
-                else:
-                    if current:
-                        lines.append(current)
-                    current = word
-            if current:
-                lines.append(current)
-
-        if not lines:
+        # Poi il sottotitolo, con lo stesso disegno del video esportato (core.subtitle_render)
+        vp = self.viewport()
+        p = QPainter(vp)
+        try:
+            subtitle_render.paint_on_view(p, self._subtitle_text, vp.width(), vp.height(),
+                                          self.frame_size())
+        finally:
             p.end()
-            return
-
-        line_h = fm.height()
-        box_h = line_h * len(lines) + padding_v * 2
-        box_w = min(
-            max(fm.horizontalAdvance(l) for l in lines) + padding_h * 2,
-            max_text_w,
-        )
-        box_x = (vp_w - box_w) // 2
-        box_y = vp_h - box_h - 22   # 22 px dal fondo
-
-        p.setBrush(QBrush(theme.qcolor("overlay_bg")))
-        p.setPen(Qt.NoPen)
-        p.drawRect(box_x, box_y, box_w, box_h)
-
-        p.setPen(QPen(theme.qcolor("overlay_fg")))
-        for i, line in enumerate(lines):
-            lw = fm.horizontalAdvance(line)
-            lx = box_x + (box_w - lw) // 2
-            ly = box_y + padding_v + fm.ascent() + i * line_h
-            p.drawText(lx, ly, line)
-
-        p.end()
-
 
 
 class _FullscreenVideo(QWidget):

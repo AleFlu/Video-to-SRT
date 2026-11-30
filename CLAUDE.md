@@ -30,6 +30,7 @@ app/                          # tutta l'applicazione
 │   ├── transcription_config.py  # configurazione .vsrtconfig (decodifica, glossario, VAD, leggibilità)
 │   ├── whisper_models.py     # catalogo modelli, modello consigliato (RAM/GPU), cache HF, download
 │   ├── burn_in.py            # video MP4 con i sottotitoli impressi (Qt disegna, ffmpeg overlay)
+│   ├── subtitle_render.py    # disegno dei sottotitoli sul video: uno solo per anteprima e burn-in
 │   ├── spelling.py           # ortografia italiana (pyspellchecker) e parole incerte di Whisper
 │   ├── timing_edit.py        # regole per cambiare i tempi a mano (trascinamento, tasti I/O)
 │   ├── audio_player.py       # player/anteprima audio
@@ -197,6 +198,9 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   sovrapposti da ffmpeg (`overlay` + concat demuxer), perché l'ffmpeg di Homebrew non ha libass né
   freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente,
   poi libx264 `veryfast`, `h264_mf`, `mpeg4`: se uno fallisce si prova il successivo.
+  Il disegno è `core.subtitle_render`, lo stesso dell'anteprima dell'editor: l'anteprima lo
+  porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
+  aggiunge lì e vale per entrambi.
 - **Parole incerte e ortografia** (`core.spelling`): ogni sottotitolo trascritto porta
   `asr_text` (testo di Whisper) e `uncertain` (parole con probabilità < `UNCERTAIN_PROB` 0,5).
   Le incerte si evidenziano solo finché `text == asr_text` (nessuno stato da azzerare: l'undo

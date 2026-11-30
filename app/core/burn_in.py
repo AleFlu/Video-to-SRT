@@ -1,8 +1,8 @@
 """
 burn_in.py — Video con i sottotitoli impressi nell'immagine ("burn-in").
 
-I sottotitoli sono disegnati con Qt (riquadro scuro e testo bianco, come nell'anteprima)
-in PNG trasparenti grandi quanto il fotogramma; ffmpeg li sovrappone al video con il filtro
+I sottotitoli sono disegnati con Qt da ``core.subtitle_render`` (lo stesso disegno
+dell'anteprima dell'editor) in PNG trasparenti grandi quanto il fotogramma; ffmpeg li sovrappone al video con il filtro
 ``overlay``, leggendoli come una sequenza di immagini con le loro durate (concat demuxer).
 Così non serve un ffmpeg con libass o freetype: quello di Homebrew non li ha.
 
@@ -23,15 +23,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from PySide6.QtCore import QRectF, QThread, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
+from PySide6.QtCore import QThread, Signal
 
 import platform_support
+from core.subtitle_render import render_subtitle
 
 logger = logging.getLogger(__name__)
 
 _POLL_S = 0.2
-_BOX_ALPHA = 170            # riquadro dietro il testo: nero semitrasparente
 _MIN_SEGMENT_S = 0.001      # le durate più brevi vengono saltate (concat non le accetta)
 
 
@@ -100,83 +99,6 @@ def probe(ffmpeg: str, path: str) -> VideoInfo:
     if info is None:
         raise BurnInError("Il file non contiene una traccia video.")
     return info
-
-
-# ── Disegno dei sottotitoli ──────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class SubtitleStyle:
-    font_px: int
-    bottom_margin: int    # dal fondo dell'immagine al riquadro
-    max_text_w: int       # larghezza massima di una riga
-    pad_h: int
-    pad_v: int
-
-
-def style_for(width: int, height: int) -> SubtitleStyle:
-    """Stile in proporzione al fotogramma. Nei video verticali (reel) i sottotitoli stanno
-    più in alto, sopra i pulsanti e le didascalie dei social."""
-    short = min(width, height)
-    font_px = max(14, round(short * 0.05))
-    vertical = height > width
-    bottom = round(height * (0.20 if vertical else 0.07))
-    return SubtitleStyle(font_px=font_px, bottom_margin=bottom,
-                         max_text_w=round(width * (0.84 if vertical else 0.80)),
-                         pad_h=max(6, round(font_px * 0.4)),
-                         pad_v=max(3, round(font_px * 0.18)))
-
-
-def _wrap(text: str, fm: QFontMetricsF, max_w: float) -> List[str]:
-    """Righe del sottotitolo (gli a capo del testo restano; le righe troppo lunghe vanno a
-    capo tra le parole)."""
-    lines: List[str] = []
-    for raw in text.splitlines():
-        current = ""
-        for word in raw.split():
-            test = f"{current} {word}".strip()
-            if not current or fm.horizontalAdvance(test) <= max_w:
-                current = test
-            else:
-                lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
-    return lines
-
-
-def render_subtitle(text: str, width: int, height: int) -> QImage:
-    """Fotogramma trasparente ``width``×``height`` con il sottotitolo in basso al centro."""
-    img = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
-    img.fill(Qt.transparent)
-    style = style_for(width, height)
-    font = QFont(platform_support.ui_font_family())
-    font.setPixelSize(style.font_px)
-    font.setWeight(QFont.DemiBold)
-    fm = QFontMetricsF(font)
-    lines = _wrap(text, fm, style.max_text_w - 2 * style.pad_h)
-    if not lines:
-        return img
-    line_h = fm.height()
-    box_w = max(fm.horizontalAdvance(line) for line in lines) + 2 * style.pad_h
-    box_h = line_h * len(lines) + 2 * style.pad_v
-    box = QRectF((width - box_w) / 2, height - style.bottom_margin - box_h, box_w, box_h)
-
-    p = QPainter(img)
-    try:
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.TextAntialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, _BOX_ALPHA))
-        p.drawRoundedRect(box, style.pad_v, style.pad_v)
-        p.setFont(font)
-        p.setPen(QColor(Qt.white))
-        for i, line in enumerate(lines):
-            x = (width - fm.horizontalAdvance(line)) / 2
-            y = box.top() + style.pad_v + fm.ascent() + i * line_h
-            p.drawText(round(x), round(y), line)
-    finally:
-        p.end()
-    return img
 
 
 # ── Sequenza delle immagini ──────────────────────────────────────────────────
