@@ -1050,3 +1050,20 @@ def test_glossary_hotwords_are_a_punctuated_sentence():
     hw = DecodingOptions().hotwords()
     assert hw.startswith("Parliamo di ") and hw.endswith(". Sì, è così.")
     assert all(t in hw for t in DEFAULT_GLOSSARY)
+
+
+def test_dynamic_format_limits_words_and_uses_light_punctuation():
+    from core.transcription_config import ReadabilityLimits, TranscriptionConfig
+    dyn = ReadabilityLimits().with_format("dinamico")
+    assert (dyn.max_words, dyn.max_lines, dyn.light_punctuation) == (3, 1, True)
+    assert dyn.layout_rules().max_words == 3
+    assert dyn.with_format("reel").max_words == 0       # tornando al reel il limite sparisce
+    cfg = TranscriptionConfig(readability=dyn)
+    assert TranscriptionConfig.from_dict(cfg.to_dict()).readability == dyn   # .vsrtconfig
+    with pytest.raises(ValueError):
+        ReadabilityLimits(max_words=-1)
+
+
+def test_dynamic_reel_starts_with_highlighted_words():
+    from core.subtitle_render import default_caption_style
+    assert default_caption_style("dinamico") == "evidenza"

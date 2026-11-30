@@ -203,10 +203,14 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
   aggiunge lì e vale per entrambi. Stili pronti in `CAPTION_STYLES` (classico, grande, contorno,
   parola evidenziata), scelti nella tab Esportazione e salvati nel progetto
-  (`SubtitleProject.caption_style`, `.v2srt`); un reel parte da "parola evidenziata", un film
-  da "classico". Con la parola evidenziata l'esportazione fa un'immagine per parola
+  (`SubtitleProject.caption_style`, `.v2srt`); un reel (anche dinamico) parte da "parola
+  evidenziata", un film da "classico". Con la parola evidenziata l'esportazione fa un'immagine per parola
   (`burn_in.caption_frames`, tempi da `word_timing.word_spans`) e l'anteprima evidenzia la
   parola al playhead (`word_timing.active_word`).
+- **Formati** (`transcription_config.FORMAT_PRESETS`): film (2 righe da 42), reel (1 riga da
+  32), dinamico (1 riga, al massimo 3 parole: `ReadabilityLimits.max_words` →
+  `LayoutRules.max_words`; con un limite di parole `_plan_block` non penalizza i
+  sottotitoli brevi). Reel e dinamico hanno la punteggiatura leggera (`SOCIAL_FORMATS`).
 - **Parole con i tempi** (`Subtitle.words`, `core.word_timing`): la trascrizione salva le parole
   di Whisper `(inizio, fine, testo)` in ogni sottotitolo (`.v2srt` compreso). Non si leggono
   direttamente: `word_spans(sub)` le riallinea al testo e ai tempi attuali (parole cambiate

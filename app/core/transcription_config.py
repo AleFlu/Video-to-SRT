@@ -319,12 +319,19 @@ class VadOptions:
 # "film": guida Netflix italiana (2 righe da 42 caratteri, punteggiatura completa).
 # "reel": video verticali e social (1 riga corta, sottotitoli brevi, niente punto o
 # virgola in fondo al sottotitolo; restano ? ! …).
-SUBTITLE_FORMATS: Tuple[str, ...] = ("film", "reel")
+# "dinamico": reel a ritmo veloce, 2–3 parole per volta su una riga (stile delle didascalie
+# animate dei social); stessa punteggiatura leggera del reel.
+SUBTITLE_FORMATS: Tuple[str, ...] = ("film", "reel", "dinamico")
 FORMAT_PRESETS: Dict[str, Dict[str, Any]] = {
     "film": {"max_lines": 2, "max_chars_per_line": MAX_CHARS_PER_LINE,
-             "max_duration_s": MAX_SUBTITLE_DURATION},
-    "reel": {"max_lines": 1, "max_chars_per_line": 32, "max_duration_s": 4.0},
+             "max_duration_s": MAX_SUBTITLE_DURATION, "max_words": 0},
+    "reel": {"max_lines": 1, "max_chars_per_line": 32, "max_duration_s": 4.0,
+             "max_words": 0},
+    "dinamico": {"max_lines": 1, "max_chars_per_line": 24, "max_duration_s": 2.5,
+                 "max_words": 3},
 }
+# Formati per video verticali e social (punteggiatura leggera)
+SOCIAL_FORMATS: Tuple[str, ...] = ("reel", "dinamico")
 
 
 def _check_format(path: str, value: Any) -> str:
@@ -353,6 +360,7 @@ class ReadabilityLimits:
     max_duration_s: float = MAX_SUBTITLE_DURATION
     min_gap_s: float = DEFAULT_MIN_GAP_S
     keep_low_confidence_words: bool = True
+    max_words: int = 0          # parole al massimo per sottotitolo (0 = senza limite)
 
     SECTION = "readability"
 
@@ -370,6 +378,7 @@ class ReadabilityLimits:
              _check_float(f"{p}.max_duration_s", self.max_duration_s, 1.0, 60.0))
         _set(self, "min_gap_s", _check_float(f"{p}.min_gap_s", self.min_gap_s, 0.0, 2.0))
         _check_bool(f"{p}.keep_low_confidence_words", self.keep_low_confidence_words)
+        _set(self, "max_words", _check_int(f"{p}.max_words", self.max_words, 0, 20))
         if self.warn_cps > self.max_cps:
             raise ValueError(f"Valore non valido per '{p}.warn_cps': non può superare "
                              f"'{p}.max_cps' ({_num(self.warn_cps)} > {_num(self.max_cps)})")
@@ -383,7 +392,7 @@ class ReadabilityLimits:
 
     def with_format(self, subtitle_format: str) -> "ReadabilityLimits":
         """Gli stessi limiti con il formato indicato e i suoi valori (righe, caratteri per
-        riga, durata massima); gli altri limiti restano quelli attuali."""
+        riga, durata massima, parole per sottotitolo); gli altri restano quelli attuali."""
         _check_format("readability.subtitle_format", subtitle_format)
         values = dict(FORMAT_PRESETS[subtitle_format], subtitle_format=subtitle_format)
         if self.min_duration_s >= values["max_duration_s"]:
@@ -393,7 +402,7 @@ class ReadabilityLimits:
     @property
     def light_punctuation(self) -> bool:
         """True per i reel: niente punto né virgola in fondo ai sottotitoli."""
-        return self.subtitle_format == "reel"
+        return self.subtitle_format in SOCIAL_FORMATS
 
     def layout_rules(self) -> LayoutRules:
         """Regole per ``core.subtitle_layout``: i tempi puntano a ``warn_cps`` (obiettivo
@@ -403,6 +412,7 @@ class ReadabilityLimits:
             max_cps=self.warn_cps, min_duration_s=self.min_duration_s,
             max_duration_s=self.max_duration_s, min_gap_s=self.min_gap_s,
             keep_low_confidence_words=self.keep_low_confidence_words,
+            max_words=self.max_words,
         )
 
 

@@ -11,8 +11,8 @@ Layout (mockup Home.dc.html): banco di lavoro a tutta larghezza, due colonne.
   └────────────────────────────────┴────────────────────────────────────────┘
 
 Configurazione: i controlli mostrano le scelte di base di una TranscriptionConfig
-(core.transcription_config), il glossario e il formato dei sottotitoli (Film e TV o
-Reel: readability.subtitle_format e i suoi valori); gli altri parametri avanzati
+(core.transcription_config), il glossario e il formato dei sottotitoli (Film e TV, Reel
+o Reel dinamico: readability.subtitle_format e i suoi valori); gli altri parametri avanzati
 (decodifica, VAD Silero, leggibilità) non hanno controlli e vengono da File → Importa
 configurazione….
 L'intestazione del pannello indica da dove vengono (predefiniti o nome del file
@@ -134,6 +134,7 @@ def _line_edit_ss() -> str:
 FORMAT_CHOICES = (
     ("Film e TV — fino a 2 righe", "film"),
     ("Reel e social — 1 riga", "reel"),
+    ("Reel dinamico — 2–3 parole", "dinamico"),
 )
 
 
@@ -525,7 +526,9 @@ class HomeWidget(QWidget):
         self.format_combo.setToolTip(
             "Film e TV: fino a 2 righe da 42 caratteri, punteggiatura completa.\n"
             "Reel e social: 1 riga corta, sottotitoli brevi, senza punto né virgola "
-            "in fondo."
+            "in fondo.\n"
+            "Reel dinamico: 2–3 parole per volta, ritmo veloce (ideale con la parola "
+            "evidenziata)."
         )
         self._set_format(self._config.readability.subtitle_format)
         fl.addWidget(self.format_combo)

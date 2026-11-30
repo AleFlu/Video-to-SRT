@@ -55,9 +55,9 @@ DEFAULT_STYLE = "classico"
 
 
 def default_caption_style(subtitle_format: str) -> str:
-    """Stile di partenza di un progetto nuovo: parola evidenziata per i reel, classico per
-    film e TV."""
-    return "evidenza" if subtitle_format == "reel" else DEFAULT_STYLE
+    """Stile di partenza di un progetto nuovo: parola evidenziata per i reel (normali e
+    dinamici), classico per film e TV."""
+    return "evidenza" if subtitle_format in ("reel", "dinamico") else DEFAULT_STYLE
 
 
 def caption_style(key: Optional[str]) -> CaptionStyle:

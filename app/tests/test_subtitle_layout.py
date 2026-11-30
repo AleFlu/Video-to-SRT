@@ -718,3 +718,48 @@ def test_uncovered_speech_word_overlap_counts():
 
 def test_uncovered_speech_empty():
     assert sl.find_uncovered_speech([], []) == []
+
+
+# ── Reel dinamico: 2–3 parole per volta ──────────────────────────────────────
+
+_SENTENCE = (" Oggi vi faccio vedere come montare un video verticale in pochi minuti"
+             " senza programmi complicati.")
+
+
+def _flow(text: str, step: float = 0.3) -> List[Word]:
+    return [Word(" " + w, i * step, i * step + step * 0.9) for i, w in
+            enumerate(text.split())]
+
+
+def test_dynamic_rhythm_keeps_at_most_three_words():
+    rules = LayoutRules(max_lines=1, max_chars_per_line=24, max_duration_s=2.5, max_words=3)
+    subs = sl.segment(_flow(_SENTENCE), set(), rules)
+    counts = [len(s["text"].split()) for s in subs]
+    assert max(counts) <= 3
+    assert sum(counts) == len(_SENTENCE.split())        # nessuna parola persa
+    assert len(subs) >= len(_SENTENCE.split()) // 3
+
+
+def test_dynamic_rhythm_does_not_merge_short_subtitles():
+    """Senza limite di parole i sottotitoli brevi si uniscono ai vicini; col ritmo a 3
+    parole restano brevi."""
+    words = _flow(_SENTENCE)
+    normal = sl.segment(words, set(), LayoutRules(max_lines=1, max_chars_per_line=32,
+                                                  max_duration_s=4.0))
+    dynamic = sl.segment(words, set(), LayoutRules(max_lines=1, max_chars_per_line=24,
+                                                   max_duration_s=2.5, max_words=3))
+    assert len(dynamic) > len(normal)
+
+
+def test_word_limit_still_allows_one_long_word():
+    rules = LayoutRules(max_words=1)
+    subs = sl.segment(_flow(" uno due tre"), set(), rules)
+    assert [len(s["text"].split()) for s in subs] == [1, 1, 1]
+
+
+def test_word_limit_counts_words_as_read_not_whisper_pieces():
+    """Whisper divide "un'altra" in due pezzi: per il limite resta una parola."""
+    words = [Word(" per", 0.0, 0.3), Word(" un", 0.3, 0.5), Word("'altra", 0.5, 0.8),
+             Word(" cosa.", 0.8, 1.2)]
+    rules = LayoutRules(max_lines=1, max_chars_per_line=24, max_duration_s=2.5, max_words=3)
+    assert [s["text"] for s in sl.segment(words, set(), rules)] == ["per un'altra cosa."]

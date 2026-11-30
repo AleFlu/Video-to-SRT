@@ -67,6 +67,9 @@ class LayoutRules:
     end_pad_s: float = 0.2          # coda dopo l'ultima parola quando nient'altro serve
     keep_low_confidence_words: bool = True
     min_word_prob: float = 0.35     # usata solo se keep_low_confidence_words è False
+    # Parole al massimo per sottotitolo (0 = senza limite). Con un limite (reel dinamico,
+    # 2–3 parole per volta) i sottotitoli brevi sono il ritmo voluto: non si penalizzano.
+    max_words: int = 0
 
 
 # Parole sotto questa probabilità sono "incerte" e l'editor le evidenzia (non si scartano).
@@ -113,6 +116,7 @@ _HARD_SILENCE_S = 1.5      # un sottotitolo non attraversa un silenzio così lun
 _MAX_BRIDGE_S = 3.0        # …salvo dopo una parola che non può chiuderlo (fino a 3 s)
 _STRONG_PAUSE_S = 0.4      # pausa "forte" tra due parole
 _SHORT_SPEECH_S = 0.8      # sotto questa durata di parlato un sottotitolo è troppo breve
+_FLASH_SPEECH_S = 0.5      # con il ritmo a poche parole: sotto si legge a fatica (lampo)
 _MIN_START_STEP_S = 0.01   # distanza minima imposta tra inizi coincidenti (dati degeneri)
 
 # Unione degli span VAD in find_uncovered_speech
@@ -670,7 +674,7 @@ def _orphan_cost(block: Sequence[Word], j: int, prev_word: Optional[Word]) -> fl
 
 
 def _subtitle_cost(block: Sequence[Word], i: int, j: int, text: str, wrap_pen: float,
-                   prev_word: Optional[Word]) -> float:
+                   prev_word: Optional[Word], short_ok: bool = False) -> float:
     """Costo intrinseco del sottotitolo ``block[i:j]``.
 
     Oltre ai sottotitoli troppo corti e alle pause interne, penalizza i sottotitoli che
@@ -682,10 +686,13 @@ def _subtitle_cost(block: Sequence[Word], i: int, j: int, text: str, wrap_pen: f
     starts = _starts_sentence(block, i, prev_word) or (i == 0 and prev_word is None)
     ends = _ends_sentence(block[j - 1].text)
     cost = _COST_SUBTITLE
-    if len(text.split()) <= 2 and n > 2:
+    if short_ok:
+        pass        # ritmo a poche parole: sottotitoli di 1–3 parole sono voluti
+    elif len(text.split()) <= 2 and n > 2:
         # una battuta completa ("Ehm, via.") può stare da sola; un frammento no
         cost += _COST_FEW_WORDS_COMPLETE if (starts and ends) else _COST_FEW_WORDS
-    if block[j - 1].end - block[i].start < _SHORT_SPEECH_S and (j - i) < n:
+    short_limit = _FLASH_SPEECH_S if short_ok else _SHORT_SPEECH_S
+    if block[j - 1].end - block[i].start < short_limit and (j - i) < n:
         cost += _COST_SHORT_SPEECH
     last_end = -1
     inside = 0
@@ -714,8 +721,9 @@ def _plan_block(block: Sequence[Word], bounds: Set[int], prev_word: Optional[Wor
 
     Programmazione dinamica: ``best[j]`` = costo minimo per impaginare ``block[:j]``.
     Un candidato ``block[i:j]`` è ammesso se il testo sta in ``max_lines`` righe da
-    ``max_chars_per_line`` e il parlato dura al massimo ``max_duration_s`` (una parola
-    singola è sempre ammessa, così una soluzione esiste sempre).
+    ``max_chars_per_line``, il parlato dura al massimo ``max_duration_s`` e (se c'è un
+    limite) ha al massimo ``max_words`` parole; una parola singola è sempre ammessa, così
+    una soluzione esiste sempre.
     """
     n = len(block)
     max_len = rules.max_chars_per_line * rules.max_lines + rules.max_lines - 1
@@ -728,6 +736,9 @@ def _plan_block(block: Sequence[Word], bounds: Set[int], prev_word: Optional[Wor
         for j in range(i + 1, n + 1):
             single = j == i + 1
             text = fix_typography(join_words(block[i:j]))
+            # parole come si leggono: Whisper divide "un'altra" in "un" + "'altra"
+            if not single and rules.max_words and len(text.split()) > rules.max_words:
+                break
             if not single and (len(text) > max_len
                                or block[j - 1].end - block[i].start > rules.max_duration_s):
                 break
@@ -735,7 +746,7 @@ def _plan_block(block: Sequence[Word], bounds: Set[int], prev_word: Optional[Wor
             if not fits and not single:
                 continue
             cost = best[i] + _subtitle_cost(block, i, j, text, wrap_pen if fits else 0.0,
-                                            prev_word)
+                                            prev_word, short_ok=rules.max_words > 0)
             if j < n:
                 cost += _break_cost(block, j, bounds)
             cost += _orphan_cost(block, j, prev_word)
