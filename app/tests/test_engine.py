@@ -887,3 +887,29 @@ def test_whisperx_failure_falls_back_to_standard_model(monkeypatch):
                on_status=statuses.append)
     assert [s["text"] for s in out] == ["Ciao."]
     assert any("WhisperX non riuscito" in s for s in statuses)
+
+
+def test_recover_skipped_speech_splits_a_segment_that_spans_the_hole(monkeypatch):
+    """Caso reale (matteo, glossario con "moda lenta"): Whisper salta 38,4–42,5 s ma il suo
+    segmento 37,8–46,6 s lo scavalca, con una parola stirata nel mezzo. Le parole
+    recuperate devono finire nel buco, prima di quelle dopo, e nessuna frase si perde."""
+    before = _speech_seg(["di", "iniziare"], 36.9)
+    spanning = _seg([_w(" E'", 37.8, 38.42), _w(" questo", 38.48, 42.1),
+                     _w(" il", 42.69, 43.75), _w(" passaggio", 43.75, 44.31),
+                     _w(" fondamentale.", 44.31, 45.03)])
+    hole_words = [(" maggior", 38.5, 38.8), (" cura", 38.8, 39.2), (" dei", 41.9, 42.06),
+                  (" prodotti.", 42.06, 42.5)]
+    monkeypatch.setattr(engine, "_vad_speech_spans", lambda pcm, opts: [(36.9, 45.1)])
+    merged = engine._recover_skipped_speech(_SliceModel(hole_words), _Pcm(47.0),
+                                            [before, spanning], {}, {})
+    assert _merged_words(merged) == ["di", "iniziare", "E'", "maggior", "cura", "dei",
+                                     "prodotti.", "il", "passaggio", "fondamentale."]
+    # le parole sono in ordine di tempo, segmento dopo segmento
+    times = [float(engine._field(w, "start")) for seg in merged
+             for w in engine._field(seg, "words")]
+    assert times == sorted(times)
+    # e arrivano tutte ai sottotitoli
+    from core.subtitle_layout import LayoutRules
+    subs = engine._build_subtitles(merged, LayoutRules(), 47.0, True)
+    text = " ".join(s["text"] for s in subs)
+    assert "maggior cura" in text and "passaggio fondamentale" in text

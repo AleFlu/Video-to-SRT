@@ -763,9 +763,18 @@ def _recover_skipped_speech(
 
 def _drop_stretched_words(segments: Sequence[Any],
                           filled: Sequence[Tuple[float, float]]) -> List[Any]:
-    """Toglie le parole stirate (più lunghe di ``MAX_WORD_S``) che cadono in un tratto
-    ritrascritto: al loro posto ci sono ora le parole vere. Un segmento toccato diventa un
-    dict con le parole rimaste; se non ne resta nessuna sparisce."""
+    """Fa posto alle parole ritrascritte nei tratti ``filled``.
+
+    - Toglie le parole stirate (più lunghe di ``MAX_WORD_S``) che cadono in un tratto
+      ritrascritto: al loro posto ci sono ora le parole vere.
+    - Divide in due un segmento che scavalca un tratto ritrascritto (parole prima e dopo
+      il buco nello stesso segmento): le parole recuperate finiscono così tra le due metà
+      e l'ordine di tempo resta giusto. Caso reale: segmento Whisper 37,8–46,6 s attorno al
+      buco 38,4–42,5 s; tenuto intero, le parole recuperate finivano dopo le sue e
+      l'impaginazione perdeva un'intera frase.
+
+    Un segmento toccato diventa uno o più dict con le parole rimaste; se non ne resta
+    nessuna sparisce."""
     if not filled:
         return list(segments)
 
@@ -775,11 +784,22 @@ def _drop_stretched_words(segments: Sequence[Any],
         return (end - start > MAX_WORD_S
                 and any(start < he and end > hs for hs, he in filled))
 
+    def hole_between(prev, nxt) -> bool:
+        gap_start = float(_field(prev, "end", 0.0))
+        gap_end = float(_field(nxt, "start", 0.0))
+        return any(gap_start <= (hs + he) / 2 <= gap_end for hs, he in filled)
+
     out: List[Any] = []
     for seg in segments:
         seg_words = list(_field(seg, "words", None) or [])
         kept = [w for w in seg_words if not stretched_in_hole(w)]
-        if len(kept) == len(seg_words):
+        runs: List[List[Any]] = []
+        for w in kept:
+            if runs and not hole_between(runs[-1][-1], w):
+                runs[-1].append(w)
+            else:
+                runs.append([w])
+        if len(kept) == len(seg_words) and len(runs) <= 1:
             out.append(seg)
             continue
         for w in seg_words:
@@ -787,17 +807,20 @@ def _drop_stretched_words(segments: Sequence[Any],
                 logger.info("Parola stirata sostituita: %r %.2f–%.2f s",
                             str(_field(w, "word", "")), float(_field(w, "start", 0.0)),
                             float(_field(w, "end", 0.0)))
-        if not kept:
-            continue
-        words = [{"word": str(_field(w, "word", "") or ""),
-                  "start": float(_field(w, "start", 0.0)), "end": float(_field(w, "end", 0.0)),
-                  "probability": _field(w, "probability", 1.0)} for w in kept]
-        out.append({
-            "start": words[0]["start"], "end": words[-1]["end"],
-            "text": "".join(w["word"] for w in words), "words": words,
-            "no_speech_prob": _field(seg, "no_speech_prob", 0.0),
-            "avg_logprob": _field(seg, "avg_logprob", 0.0),
-        })
+        if len(runs) > 1:
+            logger.info("Segmento %.2f–%.2f s diviso attorno al parlato recuperato",
+                        float(_field(seg, "start", 0.0)), float(_field(seg, "end", 0.0)))
+        for run in runs:
+            words = [{"word": str(_field(w, "word", "") or ""),
+                      "start": float(_field(w, "start", 0.0)),
+                      "end": float(_field(w, "end", 0.0)),
+                      "probability": _field(w, "probability", 1.0)} for w in run]
+            out.append({
+                "start": words[0]["start"], "end": words[-1]["end"],
+                "text": "".join(w["word"] for w in words), "words": words,
+                "no_speech_prob": _field(seg, "no_speech_prob", 0.0),
+                "avg_logprob": _field(seg, "avg_logprob", 0.0),
+            })
     return out
 
 

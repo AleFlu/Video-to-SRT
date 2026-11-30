@@ -195,6 +195,9 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   marca come parlato ma senza parole, **anche col filtro VAD spento** (il VAD serve solo a
   trovarli). Le parole stirate oltre `subtitle_layout.MAX_WORD_S` (3 s: "con" su 16 s) non
   coprono il parlato e, se il tratto viene recuperato, sono sostituite.
+  Un segmento di Whisper che scavalca il tratto recuperato viene diviso attorno a esso
+  (`_drop_stretched_words`): tenuto intero, le parole recuperate finivano dopo le sue e
+  si perdeva una frase (matteo con "moda lenta" nel glossario).
 - **Video con sottotitoli** (`core.burn_in`): i sottotitoli sono PNG trasparenti disegnati con Qt e
   sovrapposti da ffmpeg (`overlay` + concat demuxer), perché l'ffmpeg di Homebrew non ha libass né
   freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente,
