@@ -106,6 +106,9 @@ def _combo_ss() -> str:
         f" color: {c('text')}; padding: 0 10px; font-size: 13px; min-height: 30px; }}"
         f"QComboBox:hover {{ border-color: {c('line_2')}; }}"
         f"QComboBox:focus {{ border: 1px solid {c('focus')}; }}"
+        # disattivato: deve vedersi (prima sembrava un menu che non si apriva)
+        f"QComboBox:disabled {{ background: {c('panel')}; color: {c('faint')};"
+        f" border-color: {c('line')}; }}"
         "QComboBox::drop-down { border: none; width: 22px; }"
         f"{theme.combo_arrow_rule()}"
         f"QComboBox QAbstractItemView {{ background: {c('panel')}; border: 1px solid {c('line_2')};"
@@ -126,6 +129,9 @@ def _line_edit_ss() -> str:
 
 
 # Persone che parlano (core.transcription_config.SPEAKER_CHOICES)
+# Costo del riconoscimento delle voci (sherpa-onnx, CPU di un Mac M): 8,6 s su 50 s di audio,
+# 15,3 s su 88 s → circa 10 s per ogni minuto, in più rispetto alla trascrizione.
+SPEAKER_SECS_PER_MIN = 10
 SPEAKER_CHOICES_UI = (
     ("Una sola", "off"),
     ("Riconosci da sola", "auto"),
@@ -482,6 +488,7 @@ class HomeWidget(QWidget):
         mono = (f"font-size: 11px; color: {c('dim')}; background: transparent;"
                 f" font-family: {theme.FONT_MONO};")
         self._model_hint.setStyleSheet(mono)
+        self._speakers_hint.setStyleSheet(mono)
         self._estimate_title.setStyleSheet(
             f"font-size: 11px; font-weight: 500; color: {c('label')}; background: transparent;"
         )
@@ -699,14 +706,13 @@ class HomeWidget(QWidget):
         self._speakers_reason = _speakers_unavailable_reason()
         if self._speakers_reason:
             self.speakers_combo.setEnabled(False)
-            self.speakers_combo.setToolTip(
-                f"Riconoscimento di chi parla non disponibile: {self._speakers_reason}")
-        else:
-            self.speakers_combo.setToolTip(
-                "Con più persone l'app riconosce chi parla: un sottotitolo non mescola due\n"
-                "voci e gli scambi veloci diventano dialoghi con il trattino.\n"
-                "Se sai quante sono, indicalo: il risultato è più preciso.")
         sl.addWidget(self.speakers_combo)
+        sl.addSpacing(8)
+        self._speakers_hint = ElidedLabel("", Qt.ElideRight)
+        sl.addWidget(self._speakers_hint)
+        self.speakers_combo.currentIndexChanged.connect(self._update_speakers_hint)
+        self.format_picker.format_changed.connect(self._update_speakers_hint)
+        self._update_speakers_hint()
         lay.addWidget(row_s)
 
         # Glossario: termini inglesi, marchi, nomi propri (hotwords di faster-whisper)
@@ -1047,6 +1053,31 @@ class HomeWidget(QWidget):
         fmt = cfg.readability.subtitle_format
         return (cfg.decoding, cfg.vad, cfg.readability, cfg.denoise) == (
             base.decoding, base.vad, base.readability.with_format(fmt), base.denoise)
+
+    def _update_speakers_hint(self, *_):
+        """Riga sotto "Persone che parlano": perché non si può usare, oppure quanto costa
+        (riconoscere le voci allunga la trascrizione). Il tooltip dice cosa cambia nel
+        formato scelto: nei reel niente dialoghi, solo un taglio a ogni cambio di voce."""
+        if self._speakers_reason:
+            self._speakers_hint.setText(f"non disponibile: {self._speakers_reason}")
+            self.speakers_combo.setToolTip(
+                f"Riconoscimento di chi parla non disponibile: {self._speakers_reason}")
+            return
+        if (self.speakers_combo.currentData() or "off") == "off":
+            self._speakers_hint.setText("più veloce: le voci non vengono riconosciute")
+        else:
+            self._speakers_hint.setText(
+                f"più lento: circa {SPEAKER_SECS_PER_MIN} s in più per ogni minuto di audio")
+        if self.format_picker.current_format() == "film":
+            effect = ("un sottotitolo non mescola due voci e gli scambi veloci\n"
+                      "diventano dialoghi con il trattino.")
+        else:
+            effect = ("un sottotitolo non mescola due voci (utile nelle interviste);\n"
+                      "nei reel niente dialoghi con il trattino.")
+        self.speakers_combo.setToolTip(
+            f"Con più persone l'app riconosce chi parla: {effect}\n"
+            "Se sai quante sono, indicalo: il risultato è più preciso.\n"
+            f"Più lento: circa {SPEAKER_SECS_PER_MIN} s in più per ogni minuto di audio.")
 
     def _set_speakers(self, speakers: str) -> None:
         i = self.speakers_combo.findData(speakers)

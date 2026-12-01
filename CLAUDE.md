@@ -190,6 +190,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   senza sherpa-onnx o modelli i sottotitoli escono senza voci. Modelli in `_build_speakers/`
   (`tools/scarica_modelli_voci.py`, SHA-256), inclusi nell'app in `speaker_models/`;
   `tools/diarizza_prova.py` mostra chi parla su una clip. Predefinito "off".
+  Nella Home la riga sotto il menu dice perché non è disponibile o quanto costa
+  (`SPEAKER_SECS_PER_MIN`, ~10 s per minuto di audio); resta anche con REEL (interviste).
 - **Benchmark prima/dopo**: `tools/benchmark.py <cartella clip> prima.json`, poi dopo la modifica
   `... dopo.json --confronta prima.json`: testo identico e tempi per clip (WER se c'è un
   riferimento in `<cartella>/riferimenti/`). Da usare per ogni modifica al motore. Con un

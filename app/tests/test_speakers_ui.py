@@ -65,8 +65,37 @@ def test_home_speakers_disabled_without_models(app, monkeypatch):
     home = home_widget.HomeWidget()
     assert not home.speakers_combo.isEnabled()
     assert "non inclusi" in home.speakers_combo.toolTip()
+    # il motivo si legge sotto il menu (prima sembrava un menu attivo che non si apriva)
+    assert "non disponibile" in home._speakers_hint.full_text()
+    assert "non inclusi" in home._speakers_hint.full_text()
+    assert ":disabled" in home.speakers_combo.styleSheet()
     home.apply_config(TranscriptionConfig(speakers="2"))
     assert home.current_config().speakers == "2"     # il valore del file resta
+
+
+def test_home_speakers_hint_says_recognition_is_slower(app, monkeypatch):
+    from ui import home_widget
+    monkeypatch.setattr(home_widget, "_speakers_unavailable_reason", lambda: "")
+    home = home_widget.HomeWidget()
+    assert "più veloce" in home._speakers_hint.full_text()          # "Una sola"
+    home.speakers_combo.setCurrentIndex(home.speakers_combo.findData("auto"))
+    hint = home._speakers_hint.full_text()
+    assert "più lento" in hint and "10 s" in hint
+
+
+def test_home_speakers_explains_what_changes_in_a_reel(app, monkeypatch):
+    """Nei reel la scelta resta (interviste a due voci): taglia a ogni cambio di voce, ma
+    senza dialoghi con il trattino."""
+    from ui import home_widget
+    monkeypatch.setattr(home_widget, "_speakers_unavailable_reason", lambda: "")
+    home = home_widget.HomeWidget()
+    assert "trattino" in home.speakers_combo.toolTip()
+    assert "niente dialoghi" not in home.speakers_combo.toolTip()
+    home.format_picker.reel_btn.click()
+    assert home.speakers_combo.isEnabled()
+    assert "niente dialoghi" in home.speakers_combo.toolTip()
+    home.format_picker.film_btn.click()
+    assert "niente dialoghi" not in home.speakers_combo.toolTip()
 
 
 # ── Tabella e Inspector ──────────────────────────────────────────────────────
