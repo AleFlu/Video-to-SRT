@@ -6,8 +6,15 @@ per ogni clip il riferimento ``riferimenti/<clip>.srt`` con la trascrizione orig
 (punteggiatura e maiuscole comprese). Clip lunghe come i video veri: il prompt iniziale di
 Whisper agisce solo sui primi 30 s, frasi isolate ne esagererebbero l'effetto.
 
+Con ``--lingua`` si scelgono le frasi in un'altra lingua (es. ``en_us``); con
+``--traduzione it_it`` si scrive anche ``riferimenti_it/<clip>.txt``, la traduzione
+italiana di ogni frase nell'ordine dell'audio (FLEURS ha le stesse frasi in tutte le lingue,
+abbinate per id): serve a ``traduzione_prova.py``.
+
 Uso (dalla root):
     .venv/bin/python -I tools/prepara_fleurs.py ~/Downloads/fleurs_it/clip --mb 50
+    .venv/bin/python -I tools/prepara_fleurs.py ~/Downloads/fleurs_en/clip --lingua en_us \
+        --traduzione it_it --mb 50
 """
 
 from __future__ import annotations
@@ -20,10 +27,10 @@ import tarfile
 import urllib.request
 import wave
 from pathlib import Path
+from typing import Dict, Iterable, Tuple
 
 import numpy as np
 
-BASE = "https://huggingface.co/datasets/google/fleurs/resolve/main/data/it_it/"
 RATE = 16000
 GAP_S = 1.0
 
@@ -67,6 +74,27 @@ def srt_time(t: float) -> str:
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
+def base(lang: str) -> str:
+    """Cartella FLEURS di una lingua (es. ``it_it``, ``en_us``)."""
+    return f"https://huggingface.co/datasets/google/fleurs/resolve/main/data/{lang}/"
+
+
+def read_tsv(lang: str) -> list:
+    """Righe di ``test.tsv`` di una lingua: id, file, testo originale, …"""
+    with fetch(base(lang) + "test.tsv") as r:
+        return list(csv.reader(r.read().decode("utf-8").splitlines(), delimiter="\t",
+                               quoting=csv.QUOTE_NONE))
+
+
+def parallel_text(source_rows: Iterable[list],
+                  target_rows: Iterable[list]) -> Dict[str, Tuple[str, str]]:
+    """File audio → (frase nella lingua del video, la stessa frase tradotta), abbinate per
+    id FLEURS (colonna 0). Le frasi senza traduzione si scartano."""
+    target = {row[0]: row[2] for row in target_rows if len(row) > 2}
+    return {row[1]: (row[2], target[row[0]])
+            for row in source_rows if len(row) > 2 and row[0] in target}
+
+
 def fetch(url: str):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bench"}))
 
@@ -76,26 +104,33 @@ def main() -> int:
     ap.add_argument("uscita", type=Path)
     ap.add_argument("--mb", type=float, default=50, help="massimo da scaricare dell'audio")
     ap.add_argument("--clip-s", type=float, default=120, help="durata indicativa di una clip")
+    ap.add_argument("--lingua", default="it_it", help="lingua dell'audio (cartella FLEURS)")
+    ap.add_argument("--traduzione", help="lingua del riferimento tradotto (es. it_it)")
     args = ap.parse_args()
     out = args.uscita.expanduser()
     (out / "riferimenti").mkdir(parents=True, exist_ok=True)
 
-    text = {}
-    with fetch(BASE + "test.tsv") as r:
-        rows = csv.reader(r.read().decode("utf-8").splitlines(), delimiter="\t",
-                          quoting=csv.QUOTE_NONE)
-        for row in rows:
-            text[row[1]] = row[2]
+    rows = read_tsv(args.lingua)
+    if args.traduzione:
+        pairs = parallel_text(rows, read_tsv(args.traduzione))
+        text = {name: src for name, (src, _tgt) in pairs.items()}
+        translated = {name: tgt for name, (_src, tgt) in pairs.items()}
+        trans_dir = out / f"riferimenti_{args.traduzione[:2]}"
+        trans_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        text = {row[1]: row[2] for row in rows if len(row) > 2}
+        translated = {}
 
     sentences = []
-    with fetch(BASE + "audio/test.tar.gz") as r:
+    with fetch(base(args.lingua) + "audio/test.tar.gz") as r:
         stream = _Capped(r, int(args.mb * 1024 * 1024))
         try:
             with tarfile.open(fileobj=stream, mode="r|gz") as tar:
                 for m in tar:
                     name = m.name.rsplit("/", 1)[-1]
                     if m.isfile() and name in text:
-                        sentences.append((read_float_wav(tar.extractfile(m).read()), text[name]))
+                        sentences.append((read_float_wav(tar.extractfile(m).read()),
+                                          text[name], translated.get(name, "")))
         except (tarfile.ReadError, EOFError, ValueError) as e:
             if not sentences:
                 raise
@@ -103,9 +138,9 @@ def main() -> int:
 
     gap = np.zeros(int(GAP_S * RATE), dtype=np.float32)
     clips, cur = [], []
-    for audio, raw in sentences:
-        cur.append((audio, raw))
-        if sum(len(a) for a, _ in cur) / RATE + GAP_S * len(cur) >= args.clip_s:
+    for sentence in sentences:
+        cur.append(sentence)
+        if sum(len(s[0]) for s in cur) / RATE + GAP_S * len(cur) >= args.clip_s:
             clips.append(cur)
             cur = []
     if cur:
@@ -115,7 +150,7 @@ def main() -> int:
     for i, clip in enumerate(clips, 1):
         name = f"fleurs_{i:02d}"
         parts, srt, t = [gap], [], GAP_S
-        for n, (audio, raw) in enumerate(clip, 1):
+        for n, (audio, raw, _tgt) in enumerate(clip, 1):
             dur = len(audio) / RATE
             srt.append(f"{n}\n{srt_time(t)} --> {srt_time(t + dur)}\n{raw}\n")
             parts += [audio, gap]
@@ -128,7 +163,10 @@ def main() -> int:
             w.setframerate(RATE)
             w.writeframes(pcm.tobytes())
         (out / "riferimenti" / f"{name}.srt").write_text("\n".join(srt), encoding="utf-8")
-    secs = sum(len(a) for a, _ in sentences) / RATE
+        if args.traduzione:
+            (trans_dir / f"{name}.txt").write_text(
+                "".join(f"{tgt}\n" for _a, _r, tgt in clip), encoding="utf-8")
+    secs = sum(len(s[0]) for s in sentences) / RATE
     print(f"{len(sentences)} frasi, {len(clips)} clip, {secs / 60:.1f} min di parlato, "
           f"{total_words} parole → {out}")
     return 0
