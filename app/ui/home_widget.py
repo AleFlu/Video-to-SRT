@@ -4,15 +4,16 @@ home_widget.py — Schermata Home (Stato 0), "Bianco e nero".
 Layout (mockup Home.dc.html): banco di lavoro a tutta larghezza, due colonne.
   ┌── [DepsBanner — solo se dipendenze mancano] ───────────────────────────┐
   │ Sorgente                       │  Impostazioni di trascrizione (420 px) │
-  │  zona di rilascio 330 px       │   Modello Whisper  + RAM/qualità       │
+  │  zona di rilascio 330 px       │   Modello Whisper  + stato del modello │
   │  (o riga "file caricato")      │   Lingua · Glossario · Formato         │
   │ Recenti (Nome|Cartella|Dim.)   │   Filtro VAD · Alta precisione         │
   │                                │   riepilogo · Stima · Avvia            │
   └────────────────────────────────┴────────────────────────────────────────┘
 
 Configurazione: i controlli mostrano le scelte di base di una TranscriptionConfig
-(core.transcription_config), il glossario e il formato dei sottotitoli (Film e TV, Reel
-o Reel dinamico: readability.subtitle_format e i suoi valori); gli altri parametri avanzati
+(core.transcription_config), il glossario e il formato dei sottotitoli (pulsanti FILM e
+REEL, con l'interruttore "Dinamico" per i reel: readability.subtitle_format e i suoi
+valori); gli altri parametri avanzati
 (decodifica, VAD Silero, leggibilità) non hanno controlli e vengono da File → Importa
 configurazione….
 L'intestazione del pannello indica da dove vengono (predefiniti o nome del file
@@ -31,12 +32,13 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QDir, Qt, Signal, QSettings
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtCore import QDir, QPoint, QRectF, Qt, Signal, QSettings
+from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
     QPushButton, QComboBox, QLineEdit, QSpinBox, QSizePolicy,
-    QBoxLayout, QFileDialog, QScrollArea, QSplitter, QStackedLayout,
+    QBoxLayout, QButtonGroup, QFileDialog, QScrollArea, QSplitter, QStackedLayout,
+    QToolTip,
 )
 
 from core.constants import (
@@ -97,13 +99,6 @@ def _gb_text(gb: float) -> str:
     return f"{gb:.1f} GB".replace(".", ",")
 
 
-def _quality_text(stars: str) -> str:
-    """"★★★★½" -> "4,5/5" (stelle intere + mezza)."""
-    n = stars.count("★") + (0.5 if "½" in stars else 0.0)
-    num = f"{int(n)}" if n == int(n) else f"{n:.1f}".replace(".", ",")
-    return f"qualità {num}/5"
-
-
 def _combo_ss() -> str:
     c = theme.c
     return (
@@ -130,12 +125,150 @@ def _line_edit_ss() -> str:
     )
 
 
-# Formati dei sottotitoli (core.transcription_config.FORMAT_PRESETS)
-FORMAT_CHOICES = (
-    ("Film e TV — fino a 2 righe", "film"),
-    ("Reel e social — 1 riga", "reel"),
-    ("Reel dinamico — 2–3 parole", "dinamico"),
-)
+# Formati dei sottotitoli (core.transcription_config.FORMAT_PRESETS): i due pulsanti e la
+# spiegazione breve che compare passando sull'icona "i" accanto a ciascuno
+FORMAT_INFO = {
+    "film": ("Film e TV\n"
+             "• fino a 2 righe da 42 caratteri, punteggiatura completa\n"
+             "• sottotitoli più lunghi, da leggere con calma\n"
+             "• stile classico: testo bianco su riquadro scuro"),
+    "reel": ("Reel e social\n"
+             "• 1 riga corta, sottotitoli brevi e veloci\n"
+             "• niente punto né virgola in fondo alla riga\n"
+             "• stile con la parola evidenziata (si cambia in Esportazione)\n"
+             "• con \"Dinamico\": 2–3 parole per volta"),
+}
+
+
+class _InfoIcon(QWidget):
+    """Icona "i" cerchiata: passandoci sopra compare subito la spiegazione."""
+
+    SIZE = 16
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._hover = False
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setToolTip(text)
+        self.setAccessibleName("Informazioni")
+        self.setAccessibleDescription(text)
+        self.setCursor(Qt.WhatsThisCursor)
+
+    def enterEvent(self, event):  # noqa: N802 (override Qt)
+        self._hover = True
+        self.update()
+        QToolTip.showText(self.mapToGlobal(QPoint(self.SIZE // 2, self.SIZE)), self._text, self)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802 (override Qt)
+        self._hover = False
+        self.update()
+        QToolTip.hideText()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802 (override Qt)
+        color = theme.qcolor("text" if self._hover else "dim")
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(color, 1.2))
+        p.drawEllipse(QRectF(1, 1, self.SIZE - 2, self.SIZE - 2))
+        font = QFont(self.font())
+        font.setPixelSize(10)
+        font.setWeight(QFont.Bold)
+        p.setFont(font)
+        p.drawText(QRectF(0, 0, self.SIZE, self.SIZE), Qt.AlignCenter, "i")
+        p.end()
+
+
+class _FormatPicker(QWidget):
+    """Formato dei sottotitoli: due pulsanti, FILM e REEL, ognuno con l'icona "i" che
+    spiega in breve cosa cambia. Con REEL compare l'interruttore "Dinamico" (2–3 parole per
+    volta). ``current_format()`` è "film", "reel" o "dinamico"."""
+
+    format_changed = Signal(str)
+    visibility_changed = Signal()     # l'interruttore "Dinamico" è comparso o sparito
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self.film_btn = self._button("FILM", "film", buttons)
+        self.reel_btn = self._button("REEL", "reel", buttons)
+        lay.addLayout(buttons)
+        self.dynamic_toggle = ToggleSwitch("Dinamico — 2–3 parole per volta",
+                                           "Dinamico — 2–3 parole per volta",
+                                           name="Reel dinamico")
+        self.dynamic_toggle.setToolTip("Sottotitoli di 2–3 parole, ritmo veloce: ideale con "
+                                       "la parola evidenziata.")
+        self.dynamic_toggle.toggled.connect(lambda _on: self._emit())
+        lay.addWidget(self.dynamic_toggle)
+        self.film_btn.setChecked(True)
+        self.dynamic_toggle.setVisible(False)
+        self._group.buttonToggled.connect(self._on_button)
+        self.apply_palette()
+
+    def _button(self, text: str, code: str, row: QHBoxLayout) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setObjectName("formatBtn")
+        btn.setCheckable(True)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setAccessibleName(f"Formato {text.lower()}")
+        btn.setMinimumHeight(32)
+        btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._group.addButton(btn)
+        cell = QHBoxLayout()
+        cell.setSpacing(6)
+        cell.addWidget(btn, 1)
+        cell.addWidget(_InfoIcon(FORMAT_INFO[code]), 0, Qt.AlignVCenter)
+        row.addLayout(cell, 1)
+        return btn
+
+    def apply_palette(self) -> None:
+        c = theme.c
+        self.setStyleSheet(
+            f"QPushButton#formatBtn {{ background: {c('bg')}; color: {c('text')};"
+            f" border: 1px solid {c('line')}; border-radius: 4px; font-size: 12px;"
+            " font-weight: 600; letter-spacing: 1px; padding: 0 10px; }"
+            f"QPushButton#formatBtn:hover {{ border-color: {c('line_2')}; }}"
+            f"QPushButton#formatBtn:focus {{ border: 1px solid {c('focus')}; }}"
+            f"QPushButton#formatBtn:checked {{ background: {c('acc_fill')};"
+            f" color: {c('acc_ink')}; border-color: {c('acc_fill')}; }}"
+            # pulsante scelto col focus: il colore del focus è quello del pieno, quindi
+            # l'anello è un bordo color inchiostro dentro il pulsante
+            f"QPushButton#formatBtn:checked:focus {{ border: 2px solid {c('acc_ink')};"
+            " padding: 0 9px; }"
+        )
+        self.dynamic_toggle._apply_palette()
+        self.update()
+
+    def _on_button(self, _btn, checked: bool) -> None:
+        if not checked:
+            return
+        reel = self.reel_btn.isChecked()
+        if reel != (not self.dynamic_toggle.isHidden()):
+            self.dynamic_toggle.setVisible(reel)
+            self.visibility_changed.emit()
+        self._emit()
+
+    def _emit(self) -> None:
+        self.format_changed.emit(self.current_format())
+
+    def current_format(self) -> str:
+        if self.film_btn.isChecked():
+            return "film"
+        return "dinamico" if self.dynamic_toggle.isChecked() else "reel"
+
+    def set_format(self, subtitle_format: str) -> None:
+        """Mostra il formato ``subtitle_format`` (sconosciuto → film)."""
+        reel = subtitle_format in ("reel", "dinamico")
+        self.dynamic_toggle.setChecked(subtitle_format == "dinamico")
+        (self.reel_btn if reel else self.film_btn).setChecked(True)
 
 
 class _SettingsRows(QWidget):
@@ -147,7 +280,13 @@ class _SettingsRows(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802 (override Qt)
         super().resizeEvent(event)
+        self.refresh_min_height()
+
+    def refresh_min_height(self) -> None:
+        """Ricalcola l'altezza minima (anche quando una riga mostra o nasconde qualcosa)."""
         lay = self.layout()
+        if lay is not None:
+            lay.activate()
         needed = lay.totalHeightForWidth(self.width()) if lay is not None else -1
         if needed > 0 and needed != self.minimumHeight():
             self.setMinimumHeight(needed)
@@ -245,7 +384,8 @@ class HomeWidget(QWidget):
 
         # Ordine di tab: file → impostazioni → avvio
         chain = [self.drop, self.model_combo, self.lang_combo, self.glossary_edit,
-                 self.format_combo, self.vad_toggle, self.accuracy_toggle,
+                 self.format_picker.film_btn, self.format_picker.reel_btn,
+                 self.format_picker.dynamic_toggle, self.vad_toggle, self.accuracy_toggle,
                  self.start_btn]
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
@@ -281,7 +421,7 @@ class HomeWidget(QWidget):
         self.glossary_edit.setStyleSheet(_line_edit_ss())
         self.vad_toggle._apply_palette()
         self.accuracy_toggle._apply_palette()
-        self.format_combo.setStyleSheet(ss)
+        self.format_picker.apply_palette()
         self._apply_accuracy_palette()
         self._set_start_btn_state(self._source_path is not None)
         self.update()
@@ -475,7 +615,7 @@ class HomeWidget(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # Modello Whisper + RAM / qualità
+        # Modello Whisper + stato (consigliato, scaricato o da scaricare)
         row_m, ml = self._set_row()
         ml.addWidget(self._field("Modello Whisper"))
         ml.addSpacing(6)
@@ -514,24 +654,14 @@ class HomeWidget(QWidget):
         ll.addWidget(self.lang_combo)
         lay.addWidget(row_l)
 
-        # Formato dei sottotitoli: Film/TV (2 righe, punteggiatura completa) o Reel
+        # Formato dei sottotitoli: FILM (2 righe, punteggiatura completa) o REEL (+ Dinamico)
         row_f, fl = self._set_row()
         fl.addWidget(self._field("Formato sottotitoli"))
-        fl.addSpacing(6)
-        self.format_combo = QComboBox()
-        self.format_combo.setAccessibleName("Formato dei sottotitoli")
-        self.format_combo.setStyleSheet(ss)
-        for label, code in FORMAT_CHOICES:
-            self.format_combo.addItem(label, code)
-        self.format_combo.setToolTip(
-            "Film e TV: fino a 2 righe da 42 caratteri, punteggiatura completa.\n"
-            "Reel e social: 1 riga corta, sottotitoli brevi, senza punto né virgola "
-            "in fondo.\n"
-            "Reel dinamico: 2–3 parole per volta, ritmo veloce (ideale con la parola "
-            "evidenziata)."
-        )
+        fl.addSpacing(8)
+        self.format_picker = _FormatPicker()
         self._set_format(self._config.readability.subtitle_format)
-        fl.addWidget(self.format_combo)
+        self.format_picker.visibility_changed.connect(rows.refresh_min_height)
+        fl.addWidget(self.format_picker)
         lay.addWidget(row_f)
 
         # Glossario: termini inglesi, marchi, nomi propri (hotwords di faster-whisper)
@@ -679,15 +809,11 @@ class HomeWidget(QWidget):
         self.refresh_models()
 
     def _update_model_hint(self, *_):
-        """Riga mono sotto il modello: RAM, qualità, consigliato, scaricato o da scaricare."""
+        """Riga mono sotto il modello: consigliato, scaricato o da scaricare."""
         from engine import is_model_available, recommended_model
         key = self.model_combo.currentData()
         info = self._models.get(key, {})
         parts = []
-        if info.get("ram"):
-            parts.append(f"RAM {info['ram']}")
-        if info.get("quality"):
-            parts.append(_quality_text(info["quality"]))
         if key == recommended_model():
             parts.append("consigliato per questo computer")
         if key in self._models:
@@ -831,7 +957,7 @@ class HomeWidget(QWidget):
         acc = self.accuracy_toggle
         glossary = parse_glossary(self.glossary_edit.text())
         readability = self._config.readability
-        fmt = self.format_combo.currentData() or "film"
+        fmt = self.format_picker.current_format()
         if fmt != readability.subtitle_format:
             readability = readability.with_format(fmt)
         return replace(
@@ -867,7 +993,7 @@ class HomeWidget(QWidget):
 
     def _advanced_is_default(self) -> bool:
         """True se i parametri senza controlli sono i predefiniti (il formato dei
-        sottotitoli ha il suo menu: conta solo se i limiti differiscono dal formato)."""
+        sottotitoli ha i suoi pulsanti: conta solo se i limiti differiscono dal formato)."""
         base = TranscriptionConfig()
         cfg = self._config
         fmt = cfg.readability.subtitle_format
@@ -875,8 +1001,7 @@ class HomeWidget(QWidget):
             base.decoding, base.vad, base.readability.with_format(fmt), base.denoise)
 
     def _set_format(self, subtitle_format: str) -> None:
-        i = self.format_combo.findData(subtitle_format)
-        self.format_combo.setCurrentIndex(max(0, i))
+        self.format_picker.set_format(subtitle_format)
 
     def _update_estimate(self):
         if not self._source_path:

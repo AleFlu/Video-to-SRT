@@ -746,14 +746,14 @@ def test_engine_light_punctuation_only_for_reels():
 def test_home_format_menu_sets_preset(ui_env):
     from ui.home_widget import HomeWidget
     home = HomeWidget()
-    assert home.format_combo.currentData() == "film"
+    assert home.format_picker.current_format() == "film"
     assert home.current_config() == TranscriptionConfig()
-    home.format_combo.setCurrentIndex(home.format_combo.findData("reel"))
+    home.format_picker.reel_btn.click()
     r = home.current_config().readability
     assert (r.subtitle_format, r.max_lines, r.max_chars_per_line) == ("reel", 1, 32)
     # è un controllo della Home, non un parametro avanzato: l'intestazione non cambia
     assert home._config_lbl.full_text() == "Parametri predefiniti"
-    home.format_combo.setCurrentIndex(home.format_combo.findData("film"))
+    home.format_picker.film_btn.click()
     assert home.current_config() == TranscriptionConfig()
 
 
@@ -762,17 +762,45 @@ def test_home_format_follows_config_and_keeps_custom_limits(ui_env):
     home = HomeWidget()
     reel = replace(TranscriptionConfig(), readability=ReadabilityLimits().with_format("reel"))
     home.apply_config(reel)
-    assert home.format_combo.currentData() == "reel"
+    assert home.format_picker.current_format() == "reel"
     assert home.current_config() == reel
     assert home._config_lbl.full_text() == "Parametri predefiniti"
     # limiti personalizzati da file: restano finché non si cambia formato
     three = replace(TranscriptionConfig(), readability=ReadabilityLimits(max_lines=3))
     home.apply_config(three)
-    assert home.format_combo.currentData() == "film"
+    assert home.format_picker.current_format() == "film"
     assert home.current_config() == three
     assert home._config_lbl.full_text() == "Parametri personalizzati"
-    home.format_combo.setCurrentIndex(home.format_combo.findData("reel"))
+    home.format_picker.reel_btn.click()
     assert home.current_config().readability.max_lines == 1
+
+
+def test_home_format_buttons_and_dynamic_switch(ui_env):
+    """FILM e REEL sono due pulsanti esclusivi; "Dinamico" compare solo con REEL."""
+    from ui.home_widget import FORMAT_INFO, HomeWidget, _InfoIcon
+    home = HomeWidget()
+    picker = home.format_picker
+    seen = []
+    picker.format_changed.connect(seen.append)
+    assert picker.film_btn.isChecked() and not picker.reel_btn.isChecked()
+    assert picker.dynamic_toggle.isHidden()
+    picker.reel_btn.click()
+    assert not picker.film_btn.isChecked()
+    assert not picker.dynamic_toggle.isHidden()
+    picker.dynamic_toggle._toggle()
+    assert home.current_config().readability.subtitle_format == "dinamico"
+    assert home.current_config().readability.max_words == 3
+    picker.film_btn.click()
+    assert picker.dynamic_toggle.isHidden()
+    assert home.current_config() == TranscriptionConfig()
+    assert seen == ["reel", "dinamico", "film"]
+    # un progetto dinamico riapre REEL con l'interruttore acceso
+    picker.set_format("dinamico")
+    assert picker.reel_btn.isChecked() and picker.dynamic_toggle.isChecked()
+    assert picker.current_format() == "dinamico"
+    # accanto a ogni pulsante l'icona "i" spiega in breve cosa cambia
+    icons = picker.findChildren(_InfoIcon)
+    assert sorted(i.toolTip() for i in icons) == sorted(FORMAT_INFO.values())
 
 
 def test_home_settings_never_scroll_and_never_overlap(window, qapp):
@@ -799,6 +827,17 @@ def test_home_settings_never_scroll_and_never_overlap(window, qapp):
     assert row.height() >= needed
     assert rect(row).bottom() < rect(home.start_btn).top()
     assert rect(home.start_btn).bottom() <= home.height()
+    # con REEL compare "Dinamico": la finestra si allunga, nessuna riga si schiaccia
+    home.format_picker.reel_btn.click()
+    qapp.processEvents()
+    window.resize(window.width(), window.minimumHeight())
+    qapp.processEvents()
+    assert not home.scroll_fallback()
+    toggle = home.format_picker.dynamic_toggle
+    assert toggle.isVisible()
+    assert rect(toggle).bottom() <= rect(toggle.parentWidget()).bottom()
+    assert row.height() >= needed
+    assert rect(row).bottom() < rect(home.start_btn).top()
 
 
 def test_home_settings_scroll_only_on_a_screen_too_short(window, qapp):
@@ -909,7 +948,7 @@ def test_reel_format_reaches_the_engine_and_is_remembered(window, ui_env, monkey
                                                           tmp_path):
     from ui.prefs import read_config
     pw = window._active()
-    pw.home.format_combo.setCurrentIndex(pw.home.format_combo.findData("reel"))
+    pw.home.format_picker.reel_btn.click()
     got = {}
     monkeypatch.setattr(pw.progress, "start",
                         lambda path, settings, config=None: got.update(config=config))
@@ -1034,7 +1073,7 @@ def test_saved_config_restored_at_startup(ui_env, qapp):
     try:
         assert win._active().home.current_config().decoding == _custom_config().decoding
         assert win._active().home.config_name() == "podcast"
-        assert win._active().home.format_combo.currentData() == "reel"
+        assert win._active().home.format_picker.current_format() == "reel"
         assert math.isclose(active_readability().max_cps, 15.0)
     finally:
         for pw in win._projects:

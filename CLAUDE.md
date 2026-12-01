@@ -214,6 +214,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   32), dinamico (1 riga, al massimo 3 parole: `ReadabilityLimits.max_words` →
   `LayoutRules.max_words`; con un limite di parole `_plan_block` non penalizza i
   sottotitoli brevi). Reel e dinamico hanno la punteggiatura leggera (`SOCIAL_FORMATS`).
+  Nella Home: pulsanti FILM e REEL con l'icona "i" (spiegazione in `FORMAT_INFO`); con REEL
+  compare l'interruttore "Dinamico" (`home_widget._FormatPicker`).
 - **Parole con i tempi** (`Subtitle.words`, `core.word_timing`): la trascrizione salva le parole
   di Whisper `(inizio, fine, testo)` in ogni sottotitolo (`.v2srt` compreso). Non si leggono
   direttamente: `word_spans(sub)` le riallinea al testo e ai tempi attuali (parole cambiate
