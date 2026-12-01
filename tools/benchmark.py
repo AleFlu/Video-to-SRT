@@ -17,7 +17,7 @@ il prompt iniziale) da quello del resto. ``--prompt`` sceglie il prompt iniziale
 Uso, dalla cartella ``app``:
     ../.venv/bin/python ../tools/benchmark.py <cartella clip> prima.json
     ../.venv/bin/python ../tools/benchmark.py <cartella clip> dopo.json --confronta prima.json
-    ../.venv/bin/python ../tools/benchmark.py <cartella clip> b.json --prompt esempio
+    ../.venv/bin/python ../tools/benchmark.py <cartella clip> b.json --prompt istruzioni
     ../.venv/bin/python ../tools/benchmark.py --riassunto a.json b.json c.json
 """
 
@@ -37,13 +37,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".mp3", ".wav", ".m4a"}
 PROMPT_WINDOW_S = 30.0
 
-# Prompt "di esempio": Whisper non segue istruzioni, continua il testo che lo precede
-# imitandone lo stile. Qui lo stile voluto: punteggiatura, apostrofi, accenti, "Sì",
-# maiuscole dei nomi, anglicismi lasciati in inglese.
-EXAMPLE_PROMPT = (
-    "Sì, c'è un'altra cosa da dire. L'uomo è arrivato ieri sera e Marco l'ha cercato su "
-    "Google. Com'è andata? Bene, abbiamo parlato del deploy, del framework e dei trend sui "
-    "social media. Perché no? È un'idea che può funzionare, però serve più tempo!"
+# Prompt italiano predefinito fino al 1/12/2026, scritto come istruzioni (``--prompt
+# istruzioni``): resta qui per poterlo rimisurare contro quello attuale.
+INSTRUCTION_PROMPT = (
+    "Trascrizione fedele in italiano. Mantieni invariate le parole straniere "
+    "pronunciate dallo speaker: termini tecnici inglesi, brand, comandi, anglicismi. "
+    "Esempi: machine learning, deploy, framework, backend, feature, ok, trend, "
+    "social media, iPhone, Google, npm, git. "
+    "Punteggiatura italiana: punto, virgola, punto interrogativo, punto esclamativo, due punti. "
+    "Apostrofi: c'è, dell', un'altra, l'uomo. Accenti: è, à, ì, ò, ù. "
+    "Sì (affermazione). Nomi propri con maiuscola."
 )
 
 
@@ -197,7 +200,7 @@ def make_config(model: str, prompt: str):
     config = TranscriptionConfig(model_size=model)
     if prompt == "attuale":
         return config
-    prompts = () if prompt == "nessuno" else (("it", EXAMPLE_PROMPT),)
+    prompts = () if prompt == "nessuno" else (("it", INSTRUCTION_PROMPT),)
     return replace(config, decoding=replace(config.decoding, initial_prompts=prompts))
 
 
@@ -294,8 +297,8 @@ def main() -> int:
     ap.add_argument("cartella", type=Path, nargs="?")
     ap.add_argument("uscita", type=Path, nargs="?")
     ap.add_argument("--modello", default="large-v3")
-    ap.add_argument("--prompt", choices=("attuale", "esempio", "nessuno"), default="attuale",
-                    help="prompt iniziale italiano: quello dell'app, uno di esempio, nessuno")
+    ap.add_argument("--prompt", choices=("attuale", "istruzioni", "nessuno"), default="attuale",
+                    help="prompt iniziale italiano: quello dell'app, il vecchio a istruzioni, nessuno")
     ap.add_argument("--confronta", type=Path, help="JSON di un'esecuzione precedente")
     ap.add_argument("--riassunto", type=Path, nargs="+", help="JSON da mettere a confronto")
     args = ap.parse_args()

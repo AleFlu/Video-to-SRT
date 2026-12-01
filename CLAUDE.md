@@ -180,7 +180,7 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   `... dopo.json --confronta prima.json`: testo identico e tempi per clip (WER se c'è un
   riferimento in `<cartella>/riferimenti/`). Da usare per ogni modifica al motore. Con un
   riferimento misura anche punteggiatura (F1 di punti/? e virgole), maiuscole e WER dei primi
-  30 s (zona del prompt iniziale) contro il resto; `--prompt attuale|esempio|nessuno` prova un
+  30 s (zona del prompt iniziale) contro il resto; `--prompt attuale|istruzioni|nessuno` prova un
   altro prompt, `--riassunto a.json b.json …` confronta esecuzioni salvate. Clip di prova con
   riferimento: `tools/prepara_fleurs.py <cartella> --mb 50` (FLEURS italiano, CC-BY 4.0,
   frasi unite in clip da ~2 min).

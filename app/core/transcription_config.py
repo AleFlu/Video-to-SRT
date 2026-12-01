@@ -9,8 +9,8 @@ trascrizione:
   - i parametri del VAD Silero;
   - i limiti di leggibilità dei sottotitoli (caratteri per riga, CPS, durate).
 
-I valori predefiniti di decodifica e VAD sono quelli storici dell'app: una configurazione
-predefinita produce esattamente gli stessi parametri di prima. ``engine`` riprende da qui
+I valori predefiniti di decodifica e VAD sono quelli storici dell'app, tranne il prompt
+italiano (vedi ``ITALIAN_PROMPT``). ``engine`` riprende da qui
 ``ITALIAN_PROMPT`` e ``VAD_PARAMS``; i limiti di leggibilità predefiniti (guida Netflix
 italiana) restano in ``core.constants``.
 
@@ -68,19 +68,21 @@ MAX_GLOSSARY_TERMS = 100
 MAX_GLOSSARY_TERM_CHARS = 100
 AUTO_LANGUAGE = "auto"
 
-# Prompt iniziale per l'italiano (tuning invariato): orienta Whisper su punteggiatura,
-# apostrofi, accenti e parole straniere lasciate in lingua originale.
+# Prompt iniziale per l'italiano. Whisper non segue istruzioni: continua il testo che lo
+# precede imitandone lo stile. Per questo il prompt è un esempio di trascrizione scritta come
+# la vogliamo (punteggiatura, apostrofi, accenti, "Sì", nomi propri, anglicismi lasciati in
+# inglese) e non un elenco di regole. Il prompt precedente, scritto come istruzioni («Trascrizione
+# fedele in italiano…»), su audio rumoroso faceva inventare a Whisper la dicitura «Sottotitoli e
+# revisione a cura di QTSS» al posto del parlato; misurato con ``tools/benchmark.py --prompt``:
+# su FLEURS stesso WER e stessa punteggiatura, sulle clip reali WER 8,8% → 6,9%. Senza prompt
+# Whisper traduceva in italiano i tratti in francese.
 ITALIAN_PROMPT = (
-    "Trascrizione fedele in italiano. Mantieni invariate le parole straniere "
-    "pronunciate dallo speaker: termini tecnici inglesi, brand, comandi, anglicismi. "
-    "Esempi: machine learning, deploy, framework, backend, feature, ok, trend, "
-    "social media, iPhone, Google, npm, git. "
-    "Punteggiatura italiana: punto, virgola, punto interrogativo, punto esclamativo, due punti. "
-    "Apostrofi: c'è, dell', un'altra, l'uomo. Accenti: è, à, ì, ò, ù. "
-    "Sì (affermazione). Nomi propri con maiuscola."
+    "Sì, c'è un'altra cosa da dire. L'uomo è arrivato ieri sera e Marco l'ha cercato su "
+    "Google. Com'è andata? Bene, abbiamo parlato del deploy, del framework e dei trend sui "
+    "social media. Perché no? È un'idea che può funzionare, però serve più tempo!"
 )
 
-# Glossario predefinito: gli anglicismi e i marchi già citati in ITALIAN_PROMPT. Passato a
+# Glossario predefinito: anglicismi e marchi da lasciare in inglese. Passato a
 # faster-whisper come ``hotwords``, che (a differenza di initial_prompt) vale per ogni
 # finestra di 30 s e non solo per la prima.
 DEFAULT_GLOSSARY = (
