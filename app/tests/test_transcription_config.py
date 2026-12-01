@@ -107,9 +107,7 @@ def test_defaults_match_historic_values():
     assert r.min_gap_s == constants.MIN_GAP_BETWEEN_SUBS
     # durata e pausa minime: guida Netflix italiana (5/6 s, 2 fotogrammi)
     assert (r.min_duration_s, r.min_gap_s) == (0.833, 0.083)
-    # glossario predefinito = anglicismi e marchi già elencati nel prompt italiano
     assert d.glossary == DEFAULT_GLOSSARY
-    assert all(term in ITALIAN_PROMPT for term in d.glossary)
     assert c.is_default() and not _custom_config().is_default()
 
 
@@ -1106,3 +1104,14 @@ def test_dynamic_format_limits_words_and_uses_light_punctuation():
 def test_dynamic_reel_starts_with_highlighted_words():
     from core.subtitle_render import default_caption_style
     assert default_caption_style("dinamico") == "evidenza"
+
+
+def test_italian_prompt_is_an_example_not_instructions():
+    """Whisper imita il prompt: con le istruzioni («Trascrizione fedele…») su audio rumoroso
+    inventava «Sottotitoli e revisione a cura di…». Il prompt è un testo scritto come la
+    trascrizione voluta: domande, apostrofi, accenti, "Sì", anglicismi in inglese."""
+    for word in ("Trascrizione", "Mantieni", "Punteggiatura", "Sottotitoli"):
+        assert word not in ITALIAN_PROMPT
+    for sample in ("?", "c'è", "un'altra", "Sì", "È", "Google", "deploy", "social media"):
+        assert sample in ITALIAN_PROMPT
+    assert len(ITALIAN_PROMPT) < 400

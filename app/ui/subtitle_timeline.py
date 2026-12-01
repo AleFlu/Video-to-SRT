@@ -44,8 +44,8 @@ from core.subtitle_table_model import (
 from core.transcription_config import active_readability
 from core.undo_commands import (
     EditFieldCommand, DeleteSubtitleCommand, InsertSubtitleCommand, MergeWithNextCommand,
-    MoveSubtitleCommand, ReplaceAllCommand, ShiftWordsCommand, SplitSubtitleCommand,
-    SwapTextsCommand,
+    MoveSubtitleCommand, RenameSpeakerCommand, ReplaceAllCommand, SetSpeakersCommand,
+    ShiftWordsCommand, SplitSubtitleCommand, SwapTextsCommand,
 )
 from core.audio_player import AudioPlayer
 from core.spelling import SPELLER
@@ -355,6 +355,19 @@ class _TableDelegate(QStyledItemDelegate):
             word = issue_word(model.row_issue_codes(index.row()), cps) or hint_word(sub)
         except AttributeError:   # modello diverso da SubtitleTableModel: nessuna parola
             pass
+
+        tag = ""
+        try:
+            tag = model.speaker_tag(index.row())
+        except AttributeError:
+            pass
+        if tag:
+            painter.setFont(self._small)
+            tag = painter.fontMetrics().elidedText(tag, Qt.ElideRight, inner.width() // 3)
+            tag_w = painter.fontMetrics().horizontalAdvance(tag)
+            painter.setPen(theme.qcolor("dim" if selected else "label"))
+            painter.drawText(inner, Qt.AlignLeft | Qt.AlignVCenter, tag)
+            inner = inner.adjusted(tag_w + 8, 0, 0, 0)
 
         text_w = inner.width()
         if word is not None:
@@ -950,6 +963,8 @@ class SubtitleTimeline(QWidget):
         self.inspector.start_committed.connect(self._on_insp_start)
         self.inspector.end_committed.connect(self._on_insp_end)
         self.inspector.shift_requested.connect(self._on_insp_shift)
+        self.inspector.speakers_committed.connect(self._on_insp_speakers)
+        self.inspector.rename_requested.connect(self._on_insp_rename)
 
         self.view.selectionModel().currentRowChanged.connect(self._on_row_changed)
         self.view.clicked.connect(self._on_cell_clicked)
@@ -984,8 +999,10 @@ class SubtitleTimeline(QWidget):
     def _on_spelling_changed(self) -> None:
         self.view.viewport().update()
 
-    def load_subtitles(self, subtitles: List[Subtitle]):
+    def load_subtitles(self, subtitles: List[Subtitle],
+                       speaker_names: Optional[dict] = None):
         self.undo_stack.clear()
+        self.model.set_speaker_names(speaker_names)
         self.model.set_subtitles(subtitles)
         if subtitles:
             self.view.selectRow(0)
@@ -1098,6 +1115,13 @@ class SubtitleTimeline(QWidget):
         return False
 
     # ---- Inspector handlers ----
+
+    def _on_insp_speakers(self, row: int, speakers: tuple):
+        if self.model.subtitle_at(row) is not None:
+            self.undo_stack.push(SetSpeakersCommand(self.model, row, speakers))
+
+    def _on_insp_rename(self, code: str, name: str):
+        self.undo_stack.push(RenameSpeakerCommand(self.model, code, name))
 
     def _on_insp_text(self, row: int, new_text: str):
         sub = self.model.subtitle_at(row)

@@ -54,3 +54,4 @@ packaging/macos/intel/bin/
 .ruff_cache/
 # ffmpeg statico per la build Windows (scaricato dalla CI o a mano, non ridistribuito)
 packaging/windows/ffmpeg.exe
+_build_speakers/

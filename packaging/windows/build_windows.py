@@ -48,6 +48,13 @@ def italian_dictionary() -> Path:
         raise SystemExit(f"❌  Dizionario italiano mancante: {path}")
     return path
 
+def speaker_models() -> Path:
+    """Modelli per riconoscere chi parla; scaricati se mancano (tools/scarica_modelli_voci.py)."""
+    subprocess.run([sys.executable, str(repo_root / "tools" / "scarica_modelli_voci.py")],
+                   check=True)
+    return repo_root / "_build_speakers"
+
+
 def find_ffmpeg() -> str | None:
     """Cerca ffmpeg.exe: prima accanto a questo script (packaging/windows/, un build statico
     scelto apposta), poi nel PATH (attenzione ai "shim" di Chocolatey/Scoop: sono piccoli
@@ -109,6 +116,9 @@ def build(onefile: bool = False, clean: bool = False):
         "--collect-all", "ctranslate2",
         "--collect-all", "faster_whisper",
         "--collect-all", "onnxruntime",
+        # Chi parla: sherpa-onnx (con la sua onnxruntime) e i modelli in speaker_models/
+        "--collect-all", "sherpa_onnx",
+        "--add-data", f"{speaker_models()}{os.pathsep}speaker_models",
         "--hidden-import", "soundfile",
         "--hidden-import", "numpy",
         "--hidden-import", "numba",

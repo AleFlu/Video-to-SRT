@@ -147,6 +147,7 @@ class SubtitleTableModel(QAbstractTableModel):
         self._subs: List[Subtitle] = list(subtitles) if subtitles else []
         self._edit_handler = None  # Callable[[row, col, value], bool]
         self._color_provider: ColorProvider = default_color_provider
+        self._speaker_names: Dict[str, str] = {}   # {"1": "Nico"}: nomi dati alle voci
 
     # ---- API ----
     def subtitles(self) -> List[Subtitle]:
@@ -157,6 +158,34 @@ class SubtitleTableModel(QAbstractTableModel):
         self._subs = list(subs)
         self.endResetModel()
         self.dataModified.emit()
+
+    # ---- Voci (chi parla) ----
+    def speaker_names(self) -> Dict[str, str]:
+        return dict(self._speaker_names)
+
+    def set_speaker_names(self, names: Optional[Dict[str, str]]) -> None:
+        """Nomi delle voci (usato al caricamento e dai QUndoCommand dei nomi)."""
+        self._speaker_names = {str(k): str(v) for k, v in (names or {}).items() if v}
+        if self._subs:
+            self.dataChanged.emit(self.index(0, COL_TEXT),
+                                  self.index(len(self._subs) - 1, COL_TEXT),
+                                  [Qt.DisplayRole])
+        self.dataModified.emit()
+
+    def speaker_label(self, code: str) -> str:
+        return self._speaker_names.get(code) or f"Persona {code}"
+
+    def speakers_used(self) -> List[str]:
+        """Voci presenti nei sottotitoli, in ordine di codice."""
+        found = {c for s in self._subs for c in s.speakers}
+        return sorted(found, key=lambda c: (len(c), c))
+
+    def speaker_tag(self, row: int) -> str:
+        """Nomi di chi parla nella riga ("Nico", "Nico / Ema"); "" se non noto."""
+        sub = self.subtitle_at(row)
+        if sub is None or not sub.speakers:
+            return ""
+        return " / ".join(self.speaker_label(c) for c in sub.speakers)
 
     def subtitle_at(self, row: int) -> Optional[Subtitle]:
         if 0 <= row < len(self._subs):

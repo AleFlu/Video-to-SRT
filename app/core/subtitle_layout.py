@@ -46,8 +46,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "FUNCTION_WORDS", "LayoutRules", "Word", "find_uncovered_speech", "fix_typography",
-    "join_words", "layout", "segment", "time_subtitles", "words_from_segments", "wrap_lines",
+    "DIALOGUE_DASH", "FUNCTION_WORDS", "LayoutRules", "Word", "dialogue_text",
+    "find_uncovered_speech", "fix_typography", "is_dialogue", "join_words", "layout",
+    "make_dialogues", "segment", "time_subtitles", "words_from_segments", "wrap_lines",
 ]
 
 
@@ -105,6 +106,7 @@ class Word:
     end: float
     probability: float = 1.0
     synthetic: bool = False   # intero testo di un segmento senza timestamp per parola usabili
+    speaker: Optional[str] = None   # voce che la pronuncia (``core.diarization``), se nota
 
 
 # Scarto dei segmenti inaffidabili (stessa regola della pipeline storica)
@@ -606,7 +608,8 @@ def _sanitize(words: Sequence[Word], boundaries: Set[int]) -> Tuple[List[Word], 
         if pending and out:
             new_bounds.add(len(out))
         pending = False
-        out.append(Word(w.text, start, end, _num(w.probability, 1.0), bool(w.synthetic)))
+        out.append(Word(w.text, start, end, _num(w.probability, 1.0), bool(w.synthetic),
+                        w.speaker))
         prev_start, prev_end = start, end
     return out, new_bounds
 
@@ -626,7 +629,7 @@ def _expand_synthetic(w: Word) -> List[Word]:
     for tok in text.split(" "):
         s = w.start + dur * pos / total
         e = w.start + dur * (pos + len(tok)) / total
-        out.append(Word(" " + tok, s, e, w.probability, synthetic=True))
+        out.append(Word(" " + tok, s, e, w.probability, synthetic=True, speaker=w.speaker))
         pos += len(tok) + 1
     return out
 
@@ -762,10 +765,15 @@ def _plan_block(block: Sequence[Word], bounds: Set[int], prev_word: Optional[Wor
     return ranges
 
 
+def _speaker_change(a: Word, b: Word) -> bool:
+    """True se ``a`` e ``b`` sono di due voci diverse (entrambe note)."""
+    return a.speaker is not None and b.speaker is not None and a.speaker != b.speaker
+
+
 def _split_blocks(words: Sequence[Word], bounds: Set[int]
                   ) -> List[Tuple[List[Word], Set[int]]]:
-    """Blocchi indipendenti: si separa sui silenzi ≥ 1,5 s e attorno alle parole
-    sintetiche (che vengono espanse in parole con tempi proporzionali).
+    """Blocchi indipendenti: si separa sui silenzi ≥ 1,5 s, a ogni cambio di voce e attorno
+    alle parole sintetiche (che vengono espanse in parole con tempi proporzionali).
 
     Eccezione: un silenzio fino a 3 s si attraversa se la parola prima non può chiudere
     un sottotitolo (parola funzionale, o prima parola di una nuova frase): "Per [2 s] noi,
@@ -792,7 +800,10 @@ def _split_blocks(words: Sequence[Word], bounds: Set[int]
             current, current_bounds = [], set()
             continue
         silence = w.start - current[-1].end if current else 0.0
-        if silence >= _HARD_SILENCE_S and not (silence <= _MAX_BRIDGE_S and stuck(current)):
+        if current and _speaker_change(current[-1], w):
+            blocks.append((current, current_bounds))
+            current, current_bounds = [], set()
+        elif silence >= _HARD_SILENCE_S and not (silence <= _MAX_BRIDGE_S and stuck(current)):
             blocks.append((current, current_bounds))
             current, current_bounds = [], set()
         if current and idx in bounds:
@@ -810,6 +821,15 @@ def _capitalize_first(text: str) -> str:
         if ch not in _OPENING_QUOTES:
             return text
     return text
+
+
+def _main_speaker(part: Sequence[Word]) -> Optional[str]:
+    """Voce del sottotitolo: quella della maggior parte delle parole (None se non nota)."""
+    counts: Dict[str, int] = {}
+    for w in part:
+        if w.speaker is not None:
+            counts[w.speaker] = counts.get(w.speaker, 0) + 1
+    return max(counts, key=lambda k: counts[k]) if counts else None
 
 
 def segment(words: Sequence[Word], boundaries: Set[int],
@@ -831,7 +851,8 @@ def segment(words: Sequence[Word], boundaries: Set[int],
     ≤ 2 parole o < 0,8 s di parlato (unendoli al vicino con la pausa più breve, se i limiti
     lo consentono; una battuta completa come "Ehm, via." può restare da sola). Nessun
     sottotitolo attraversa un silenzio ≥ 1,5 s, salvo un silenzio ≤ 3 s dopo una parola
-    che non può chiudere il sottotitolo; le parole sintetiche formano sottotitoli propri
+    che non può chiudere il sottotitolo, né un cambio di voce (parole con ``speaker``
+    diversi: la voce del sottotitolo va in ``"speakers"``); le parole sintetiche formano sottotitoli propri
     (divisi a parole se troppo lunghi, tempo ripartito in proporzione). Se la parola
     precedente chiude una frase, la prima lettera del sottotitolo diventa maiuscola.
     """
@@ -858,6 +879,9 @@ def segment(words: Sequence[Word], boundaries: Set[int],
                 w.text for w in part if not w.synthetic and w.probability < UNCERTAIN_PROB)
             if uncertain:
                 sub["uncertain"] = uncertain
+            speaker = _main_speaker(part)
+            if speaker is not None:
+                sub["speakers"] = (speaker,)
             subs.append(sub)
             prev_word = part[-1]
     return subs
@@ -929,14 +953,115 @@ def time_subtitles(subs: Sequence[Dict], rules: LayoutRules = LayoutRules(),
     return items
 
 
-def layout(segments: Iterable[Any], rules: LayoutRules = LayoutRules(),
-           audio_end: Optional[float] = None) -> List[Dict]:
-    """Pipeline completa: ``words_from_segments`` → ``segment`` → ``time_subtitles``.
+# ── Dialoghi ──────────────────────────────────────────────────────────────────
 
-    Il testo restituito non va a capo: applicare ``wrap_lines`` dopo le altre correzioni.
+#: Inizio di ogni riga di un dialogo (guida Netflix italiana: trattino seguito da spazio).
+DIALOGUE_DASH = "- "
+_DIALOGUE_MAX_GAP_S = 1.0     # pausa massima tra le due battute
+_DIALOGUE_SHORT_S = 1.5       # battuta che da sola dura troppo poco per leggerla
+
+
+def is_dialogue(text: str) -> bool:
+    """True se ``text`` è un dialogo: due o più righe, ognuna con il trattino."""
+    lines = [line.strip() for line in str(text).split("\n") if line.strip()]
+    return len(lines) >= 2 and all(line.startswith("-") for line in lines)
+
+
+def dialogue_text(lines: Sequence[str]) -> str:
+    """Righe di un dialogo, una per voce, ognuna con ``DIALOGUE_DASH``."""
+    return "\n".join(DIALOGUE_DASH + " ".join(str(t).split()).lstrip("-– ") for t in lines)
+
+
+def _single_speaker(sub: Dict) -> Optional[str]:
+    speakers = sub.get("speakers") or ()
+    return speakers[0] if len(speakers) == 1 else None
+
+
+def _too_short_alone(sub: Dict, rules: LayoutRules) -> bool:
+    """Battuta che da sola non si legge: parlato breve o testo troppo veloce."""
+    speech = max(0.0, float(sub["end"]) - float(sub["start"]))
+    shown = max(speech + rules.end_pad_s, rules.min_duration_s)
+    return speech < _DIALOGUE_SHORT_S or _flat_len(sub["text"]) / shown > rules.max_cps
+
+
+def make_dialogues(subs: Sequence[Dict], rules: LayoutRules = LayoutRules()) -> List[Dict]:
+    """Unisce in un sottotitolo di dialogo ("- …\n- …") due battute di voci diverse.
+
+    Regole (guida Netflix italiana): una voce per riga, ogni riga una frase completa che non
+    continua nel sottotitolo prima o dopo. Si uniscono due sottotitoli consecutivi solo se:
+    voci diverse e note; ciascuno è un turno intero (il sottotitolo prima del primo e quello
+    dopo il secondo sono di un'altra voce); entrambi finiscono una frase; ognuno sta in una
+    riga con il trattino; pausa tra i due ≤ 1 s e durata complessiva ≤ ``max_duration_s``;
+    almeno uno dei due da solo sarebbe troppo breve o troppo veloce da leggere (altrimenti
+    due sottotitoli restano più sincroni). Con ``max_lines`` < 2 non cambia nulla.
+    """
+    out = [dict(s) for s in subs]
+    if rules.max_lines < 2:
+        return out
+    result: List[Dict] = []
+    i, n = 0, len(out)
+    while i < n:
+        a = out[i]
+        b = out[i + 1] if i + 1 < n else None
+        if b is not None and _can_pair(out, i, rules):
+            merged = dict(a)
+            merged["text"] = dialogue_text([a["text"], b["text"]])
+            merged["end"] = max(float(a["end"]), float(b["end"]))
+            merged["confidence"] = min(a.get("confidence", 1.0), b.get("confidence", 1.0))
+            uncertain = tuple(dict.fromkeys(tuple(a.get("uncertain", ()))
+                                            + tuple(b.get("uncertain", ()))))
+            if uncertain:
+                merged["uncertain"] = uncertain
+            merged["speakers"] = (_single_speaker(a), _single_speaker(b))
+            words = tuple(a.get("words", ())) + tuple(b.get("words", ()))
+            if words:
+                merged["words"] = words
+            result.append(merged)
+            i += 2
+        else:
+            result.append(a)
+            i += 1
+    return result
+
+
+def _can_pair(subs: Sequence[Dict], i: int, rules: LayoutRules) -> bool:
+    a, b = subs[i], subs[i + 1]
+    sa, sb = _single_speaker(a), _single_speaker(b)
+    if sa is None or sb is None or sa == sb:
+        return False
+    if i > 0 and _single_speaker(subs[i - 1]) == sa:
+        return False            # la prima battuta continua un turno iniziato prima
+    if i + 2 < len(subs) and _single_speaker(subs[i + 2]) == sb:
+        return False            # la seconda continua nel sottotitolo dopo
+    for sub in (a, b):
+        text = " ".join(str(sub["text"]).split())
+        if not _ends_sentence(text.split(" ")[-1]):
+            return False
+        if len(DIALOGUE_DASH) + len(text) > rules.max_chars_per_line:
+            return False
+    gap = float(b["start"]) - float(a["end"])
+    if gap > _DIALOGUE_MAX_GAP_S or float(b["end"]) - float(a["start"]) > rules.max_duration_s:
+        return False
+    return _too_short_alone(a, rules) or _too_short_alone(b, rules)
+
+
+def layout(segments: Iterable[Any], rules: LayoutRules = LayoutRules(),
+           audio_end: Optional[float] = None, turns: Sequence[Any] = ()) -> List[Dict]:
+    """Pipeline completa: ``words_from_segments`` → voci dai ``turns`` (se ci sono) →
+    ``segment`` → ``make_dialogues`` → ``time_subtitles``.
+
+    ``turns``: turni ``core.diarization.Turn`` (chi parla e quando); vuoto = voci ignote,
+    risultato identico a prima. Il testo restituito non va a capo, salvo i dialoghi (una
+    voce per riga): applicare ``wrap_lines`` dopo le altre correzioni ai soli non-dialoghi.
     """
     words, boundaries = words_from_segments(segments, rules)
-    return time_subtitles(segment(words, boundaries, rules), rules, audio_end)
+    if turns:
+        from core.diarization import assign_speakers
+        assign_speakers(words, turns)
+    subs = segment(words, boundaries, rules)
+    if turns:
+        subs = make_dialogues(subs, rules)
+    return time_subtitles(subs, rules, audio_end)
 
 
 # ── Parlato senza parole ──────────────────────────────────────────────────────

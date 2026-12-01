@@ -9,8 +9,8 @@ trascrizione:
   - i parametri del VAD Silero;
   - i limiti di leggibilità dei sottotitoli (caratteri per riga, CPS, durate).
 
-I valori predefiniti di decodifica e VAD sono quelli storici dell'app: una configurazione
-predefinita produce esattamente gli stessi parametri di prima. ``engine`` riprende da qui
+I valori predefiniti di decodifica e VAD sono quelli storici dell'app, tranne il prompt
+italiano (vedi ``ITALIAN_PROMPT``). ``engine`` riprende da qui
 ``ITALIAN_PROMPT`` e ``VAD_PARAMS``; i limiti di leggibilità predefiniti (guida Netflix
 italiana) restano in ``core.constants``.
 
@@ -20,7 +20,8 @@ Formato del file (JSON UTF-8):
       "format": "videosrt-config",
       "version": 1,
       "transcription": {"model_size": "large-v3", "language": "it", "vad_filter": true,
-                        "high_accuracy": false, "beam_size": 5, "denoise": true},
+                        "high_accuracy": false, "beam_size": 5, "denoise": true,
+                        "speakers": "off"},
       "decoding": {"initial_prompts": {"it": "..."}, "glossary": ["machine learning", ...],
                    "temperature": [0.0, 0.2, 0.4, 0.6], "patience": 1.0,
                    "no_speech_threshold": 0.5, "log_prob_threshold": -1.2,
@@ -68,19 +69,21 @@ MAX_GLOSSARY_TERMS = 100
 MAX_GLOSSARY_TERM_CHARS = 100
 AUTO_LANGUAGE = "auto"
 
-# Prompt iniziale per l'italiano (tuning invariato): orienta Whisper su punteggiatura,
-# apostrofi, accenti e parole straniere lasciate in lingua originale.
+# Prompt iniziale per l'italiano. Whisper non segue istruzioni: continua il testo che lo
+# precede imitandone lo stile. Per questo il prompt è un esempio di trascrizione scritta come
+# la vogliamo (punteggiatura, apostrofi, accenti, "Sì", nomi propri, anglicismi lasciati in
+# inglese) e non un elenco di regole. Il prompt precedente, scritto come istruzioni («Trascrizione
+# fedele in italiano…»), su audio rumoroso faceva inventare a Whisper la dicitura «Sottotitoli e
+# revisione a cura di QTSS» al posto del parlato; misurato con ``tools/benchmark.py --prompt``:
+# su FLEURS stesso WER e stessa punteggiatura, sulle clip reali WER 8,8% → 6,9%. Senza prompt
+# Whisper traduceva in italiano i tratti in francese.
 ITALIAN_PROMPT = (
-    "Trascrizione fedele in italiano. Mantieni invariate le parole straniere "
-    "pronunciate dallo speaker: termini tecnici inglesi, brand, comandi, anglicismi. "
-    "Esempi: machine learning, deploy, framework, backend, feature, ok, trend, "
-    "social media, iPhone, Google, npm, git. "
-    "Punteggiatura italiana: punto, virgola, punto interrogativo, punto esclamativo, due punti. "
-    "Apostrofi: c'è, dell', un'altra, l'uomo. Accenti: è, à, ì, ò, ù. "
-    "Sì (affermazione). Nomi propri con maiuscola."
+    "Sì, c'è un'altra cosa da dire. L'uomo è arrivato ieri sera e Marco l'ha cercato su "
+    "Google. Com'è andata? Bene, abbiamo parlato del deploy, del framework e dei trend sui "
+    "social media. Perché no? È un'idea che può funzionare, però serve più tempo!"
 )
 
-# Glossario predefinito: gli anglicismi e i marchi già citati in ITALIAN_PROMPT. Passato a
+# Glossario predefinito: anglicismi e marchi da lasciare in inglese. Passato a
 # faster-whisper come ``hotwords``, che (a differenza di initial_prompt) vale per ogni
 # finestra di 30 s e non solo per la prima.
 DEFAULT_GLOSSARY = (
@@ -423,6 +426,12 @@ _SECTIONS = {
 }
 _BASIC_SECTION = "transcription"
 
+# Persone che parlano: "off" = una sola (niente riconoscimento delle voci), "auto" = numero
+# stimato, "2"…"6" = numero noto (``core.diarization``).
+SPEAKERS_OFF = "off"
+SPEAKERS_AUTO = "auto"
+SPEAKER_CHOICES: Tuple[str, ...] = (SPEAKERS_OFF, SPEAKERS_AUTO, "2", "3", "4", "5", "6")
+
 
 # ── Configurazione completa ───────────────────────────────────────────────────
 
@@ -439,6 +448,7 @@ class TranscriptionConfig:
     high_accuracy: bool = False
     beam_size: int = 5
     denoise: bool = True
+    speakers: str = SPEAKERS_OFF
     decoding: DecodingOptions = field(default_factory=DecodingOptions)
     vad: VadOptions = field(default_factory=VadOptions)
     readability: ReadabilityLimits = field(default_factory=ReadabilityLimits)
@@ -457,6 +467,12 @@ class TranscriptionConfig:
         for name in ("vad_filter", "high_accuracy", "denoise"):
             _check_bool(f"{p}.{name}", getattr(self, name))
         _set(self, "beam_size", _check_int(f"{p}.beam_size", self.beam_size, 1, 15))
+        speakers = str(self.speakers).strip().lower() if isinstance(
+            self.speakers, (str, int)) and not isinstance(self.speakers, bool) else None
+        if speakers not in SPEAKER_CHOICES:
+            raise _invalid(f"{p}.speakers", "deve essere " + ", ".join(
+                f'"{c}"' for c in SPEAKER_CHOICES), self.speakers)
+        _set(self, "speakers", speakers)
         for name, klass in _SECTIONS.items():
             if not isinstance(getattr(self, name), klass):
                 raise _invalid(name, f"deve essere un {klass.__name__}", getattr(self, name))
@@ -468,6 +484,16 @@ class TranscriptionConfig:
 
     def is_default(self) -> bool:
         return self == TranscriptionConfig()
+
+    @property
+    def find_speakers(self) -> bool:
+        """True se va riconosciuto chi parla."""
+        return self.speakers != SPEAKERS_OFF
+
+    @property
+    def num_speakers(self) -> Optional[int]:
+        """Numero di persone indicato; None se da stimare (o se non si riconoscono)."""
+        return int(self.speakers) if self.speakers.isdigit() else None
 
     # ── Serializzazione ──────────────────────────────────────────────────────
 
@@ -482,6 +508,7 @@ class TranscriptionConfig:
                 "high_accuracy": self.high_accuracy,
                 "beam_size": self.beam_size,
                 "denoise": self.denoise,
+                "speakers": self.speakers,
             },
         }
         for name in _SECTIONS:

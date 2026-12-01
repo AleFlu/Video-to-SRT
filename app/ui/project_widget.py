@@ -415,7 +415,8 @@ class ProjectWidget(QWidget):
         self._source_path = project.source_path
         self._segments_raw = [s.to_dict() for s in project.subtitles]
         self._editor_loaded = True
-        self.workspace.load_content(project.subtitles, project.source_path)
+        self.workspace.load_content(project.subtitles, project.source_path,
+                                    project.speaker_names)
         self._set_caption_style(project.caption_style)
 
     def _set_caption_style(self, key: str) -> None:
@@ -527,6 +528,7 @@ class ProjectWidget(QWidget):
         subs = self.workspace.get_subtitles()
         if subs:
             self.project.subtitles = subs
+            self.project.speaker_names = self.workspace.timeline.model.speaker_names()
         elif self._segments_raw:
             self.project.load_from_segments(self._segments_raw, self._source_path)
         else:
@@ -820,6 +822,7 @@ class ProjectWidget(QWidget):
         try:
             _ensure_session_lock()
             self.project.subtitles = list(subs)
+            self.project.speaker_names = self.workspace.timeline.model.speaker_names()
             save_project(self.project, str(self.autosave_path()))
         except Exception:
             logger.warning("Scrittura autosave fallita: %s", self.autosave_path(),

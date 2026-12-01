@@ -24,7 +24,7 @@ Layout (misure del mockup):
 
 from __future__ import annotations
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from PySide6.QtCore import Qt, Signal, QSettings, QTimer
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy
@@ -276,7 +276,8 @@ class WorkspaceWidget(QWidget):
         project.load_from_segments(segments, source_path)
         self.load_content(project.subtitles, source_path)
 
-    def load_content(self, subtitles: List[Subtitle], source_path: str):
+    def load_content(self, subtitles: List[Subtitle], source_path: str,
+                     speaker_names: Optional[dict] = None):
         """
         Carica sottotitoli + media nell'editor e risincronizza la preview.
 
@@ -284,7 +285,7 @@ class WorkspaceWidget(QWidget):
         dei sottotitoli va fatta DOPO il caricamento del media. Senza media
         valido la preview viene svuotata (niente media del progetto precedente).
         """
-        self.timeline.load_subtitles(subtitles)
+        self.timeline.load_subtitles(subtitles, speaker_names)
         # Un .srt/.v2srt come sorgente (import) non è un media da riprodurre
         is_media = bool(source_path) and (
             Path(source_path).suffix.lower() not in SUPPORTED_SUBTITLE_EXTS)
