@@ -212,3 +212,35 @@ def test_config_speakers_values():
     data = TranscriptionConfig(speakers="4").to_dict()
     assert data["transcription"]["speakers"] == "4"
     assert TranscriptionConfig.from_dict(data).speakers == "4"
+
+
+# ── Correzione delle voci (diarizzazione rumorosa) ───────────────────────────
+
+def test_short_blip_takes_the_voice_around_it():
+    """Caso reale (Cappato): "se devi" di un'altra voce dentro una frase."""
+    from core.subtitle_layout import smooth_speakers
+    words = _words(_sentence("o vorresti magari partecipare", 0.0, "2")
+                   + _sentence("se devi", 1.2, "1")
+                   + _sentence("parlare con i cittadini.", 1.8, "2"))
+    smooth_speakers(words)
+    assert {w.speaker for w in words} == {"2"}
+
+
+def test_change_mid_phrase_moves_to_nearest_punctuation():
+    """Caso reale: "…e che devi passare, è la | democrazia che viene superata.\""""
+    from core.subtitle_layout import smooth_speakers
+    words = _words(_sentence("eccetera, e che devi passare, è la", 0.0, "2")
+                   + _sentence("democrazia che viene superata.", 2.1, "1"))
+    smooth_speakers(words)
+    subs = segment(words, set())
+    assert [(s["text"], s["speakers"]) for s in subs] == [
+        ("eccetera, e che devi passare,", ("2",)),
+        ("è la democrazia che viene superata.", ("1",))]
+
+
+def test_credible_changes_stay_put():
+    from core.subtitle_layout import smooth_speakers
+    words = _exchange()
+    before = [w.speaker for w in words]
+    smooth_speakers(words)
+    assert [w.speaker for w in words] == before

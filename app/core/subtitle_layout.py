@@ -48,7 +48,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "DIALOGUE_DASH", "FUNCTION_WORDS", "LayoutRules", "Word", "dialogue_text",
     "find_uncovered_speech", "fix_typography", "is_dialogue", "join_words", "layout",
-    "make_dialogues", "segment", "time_subtitles", "words_from_segments", "wrap_lines",
+    "make_dialogues", "segment", "smooth_speakers", "time_subtitles", "words_from_segments",
+    "wrap_lines",
 ]
 
 
@@ -939,6 +940,87 @@ def time_subtitles(subs: Sequence[Dict], rules: LayoutRules = LayoutRules(),
     return items
 
 
+# ── Voci: correzione dei cambi poco credibili ─────────────────────────────────
+
+_SPEAKER_BLIP_S = 1.0         # un tratto di voce più breve di così…
+_SPEAKER_BLIP_WORDS = 3       # …e di al massimo tante parole è quasi sempre un errore
+_SPEAKER_PAUSE_S = 0.3        # pausa che rende credibile un cambio di voce
+_SPEAKER_SNAP_WORDS = 4       # distanza massima (parole) per spostare un cambio di voce
+
+
+def _speaker_runs(words: Sequence[Word]) -> List[List[int]]:
+    """Tratti consecutivi della stessa voce: ``[inizio, fine)`` sugli indici delle parole
+    (le parole senza voce stanno con il tratto in cui cadono)."""
+    runs: List[List[int]] = []
+    current = None
+    for i, w in enumerate(words):
+        if w.speaker is None:
+            continue
+        if w.speaker != current:
+            runs.append([i, i + 1])
+            current = w.speaker
+        else:
+            runs[-1][1] = i + 1
+    return runs
+
+
+def _good_change(words: Sequence[Word], i: int) -> bool:
+    """True se tra ``words[i - 1]`` e ``words[i]`` un cambio di voce è credibile: fine di
+    frase o di proposizione, oppure una pausa."""
+    prev = words[i - 1]
+    tok = prev.text.strip()
+    return (_ends_sentence(tok) or _ends_clause(tok)
+            or words[i].start - prev.end >= _SPEAKER_PAUSE_S)
+
+
+def smooth_speakers(words: Sequence[Word]) -> None:
+    """Corregge le voci assegnate dalla diarizzazione dove sono poco credibili.
+
+    La diarizzazione sbaglia soprattutto sul parlato sovrapposto e nel rumore: voci che
+    cambiano per una o due parole ("se devi" di un'altra voce dentro una frase) o a metà
+    frase ("…è la | democrazia…"). Ogni cambio di voce taglia il sottotitolo, quindi:
+    1. un tratto brevissimo (< 1 s e ≤ 3 parole) che comincia o finisce senza pausa né
+       punteggiatura prende la voce dei vicini (di quello prima se sono diversi); una
+       battuta breve ma completa ("Arrivi?" tra due pause) resta;
+    2. un cambio di voce senza pausa né punteggiatura si sposta sul punto credibile più
+       vicino (entro 4 parole); se non c'è resta dov'è (interruzione vera).
+    """
+    for _ in range(3):
+        runs = _speaker_runs(words)
+        changed = False
+        for k, (a, b) in enumerate(runs):
+            if len(runs) < 2:
+                break
+            if b - a > _SPEAKER_BLIP_WORDS or words[b - 1].end - words[a].start >= _SPEAKER_BLIP_S:
+                continue
+            # una battuta breve ma completa ("Arrivi?" tra due pause) è vera: resta
+            if ((a == 0 or _good_change(words, a))
+                    and (b == len(words) or _good_change(words, b))):
+                continue
+            prev = words[runs[k - 1][0]].speaker if k > 0 else None
+            nxt = words[runs[k + 1][0]].speaker if k + 1 < len(runs) else None
+            target = prev if prev is not None else nxt
+            for w in words[a:b]:
+                if w.speaker is not None:
+                    w.speaker = target
+            changed = True
+            break                  # i tratti sono cambiati: si ricalcolano
+        if not changed:
+            break
+    for a, _b in _speaker_runs(words)[1:]:
+        if _good_change(words, a):
+            continue
+        candidates = [j for j in range(max(1, a - _SPEAKER_SNAP_WORDS),
+                                       min(len(words), a + _SPEAKER_SNAP_WORDS + 1))
+                      if _good_change(words, j)]
+        if not candidates:
+            continue
+        j = min(candidates, key=lambda c: abs(c - a))
+        before, after = words[a - 1].speaker, words[a].speaker
+        for w in words[min(a, j):max(a, j)]:
+            w.speaker = before if j > a else after
+
+
 # ── Dialoghi ──────────────────────────────────────────────────────────────────
 
 #: Inizio di ogni riga di un dialogo (guida Netflix italiana: trattino seguito da spazio).
@@ -1041,6 +1123,7 @@ def layout(segments: Iterable[Any], rules: LayoutRules = LayoutRules(),
     if turns:
         from core.diarization import assign_speakers
         assign_speakers(words, turns)
+        smooth_speakers(words)
     subs = segment(words, boundaries, rules)
     if turns:
         subs = make_dialogues(subs, rules)

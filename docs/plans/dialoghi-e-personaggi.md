@@ -93,17 +93,24 @@ cambi d'inquadratura, corsivo, numeri in lettere, traduzione.
 
 ## Stato (1/12/2026)
 
-Fasi 0–3 fatte; fase 4: test, lint e benchmark fatti, build dell'app da rifare.
+Fasi 0–4 fatte: app compilata con l'autotest «voci», CI verde, a voci spente testo identico.
 
-Prova di fattibilità (soglia automatica 0,5, audio originale):
+Prova sulle clip (soglia automatica 0,5, audio originale), verificata a orecchio:
 
-| Clip | Voci trovate | Da verificare a orecchio |
+| Clip | Voci trovate | Verifica |
 |---|---|---|
-| matteo scpt final | 1 (giusto: parla solo lui) | — |
-| nico ed ema | 2, cambio a 25 s | l'ultima frase (52 s) è della seconda voce? |
-| v6 | 5 in 37 s (con soglie 0,6–0,7: 4) | quante persone parlano davvero? |
-| Cappato reels_4 | 2, con turni alterni | c'è chi fa le domande, o parla solo lui? |
+| matteo scpt final | 1 | giusto: parla solo lui |
+| nico ed ema | 2, cambio a 25 s | giusto, ultima frase compresa |
+| v6 | 5 | plausibile: molte persone e molto rumore |
+| Cappato reels_4 | 2 | giusto il numero; chi fa le domande ci parla sopra e le voci si scambiano in più punti (la prima domanda resta con chi risponde) |
 
 Con l'audio ripulito per Whisper le voci cambiavano (Cappato: 1 sola): per questo la
-diarizzazione usa l'audio originale. La soglia va tarata con le risposte qui sopra.
-Non fatto: colore delle voci sulla forma d'onda, nomi nell'esportazione, tasti 1–9.
+diarizzazione usa l'audio originale. La soglia 0,5 resta.
+
+Cappato ha mostrato i tagli prodotti dagli errori della diarizzazione («se devi» da solo
+per 0,01 s, «…è la» / «democrazia…»): `smooth_speakers` assorbe i tratti di voce
+brevissimi a metà frase e sposta i cambi di voce sulla pausa o sulla punteggiatura più
+vicina. Le battute brevi ma complete («Arrivi?» tra due pause) restano.
+
+Non fatto: colore delle voci sulla forma d'onda, nomi nell'esportazione, tasti 1–9; un
+modello d'impronta diverso per il parlato sovrapposto (da provare se servirà).
