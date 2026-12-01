@@ -667,6 +667,14 @@ class SubtitleTimeline(QWidget):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
 
+        # ── Come è stato trascritto ("Film · 2 voci"): nascosto se non si sa ──
+        self.project_info_label = QLabel("")
+        self.project_info_label.setObjectName("tbProjectInfo")
+        self.project_info_label.setAccessibleName("Formato della trascrizione")
+        # in una QToolBar si mostra e nasconde l'azione, non il widget
+        self._project_info_action = tb.addWidget(self.project_info_label)
+        self._project_info_action.setVisible(False)
+
         # ── Ricerca inline ────────────────────────────────────────────────────
         self._search_box = _SearchField(_sl("Ctrl+F"))
         self._search_box.setPlaceholderText("Cerca sottotitolo…")
@@ -758,6 +766,14 @@ class SubtitleTimeline(QWidget):
         self._toolbar.setParent(None)
         return self._toolbar
 
+    def set_project_info(self, text: str) -> None:
+        """Come è stato trascritto il progetto ("Film · 2 voci"); "" = non noto, nascosto."""
+        self.project_info_label.setText(text)
+        self.project_info_label.setToolTip(
+            f"Trascritto come: {text}\n(formato dei sottotitoli e voci scelte nella Home)"
+            if text else "")
+        self._project_info_action.setVisible(bool(text))
+
     def _sync_undo_tips(self, *_):
         u, r = self.undo_stack.undoText(), self.undo_stack.redoText()
         self.act_undo.setToolTip(f"Annulla{(' ' + u) if u else ''}  {_sl('Ctrl+Z')}")
@@ -793,6 +809,9 @@ class SubtitleTimeline(QWidget):
             f"QLineEdit#tbSearch:focus {{ border-color: {c('focus')}; }}"
             f"QLabel#tbSearchHint {{ color: {c('label')}; background: transparent;"
             f" font-family: {theme.FONT_MONO}; font-size: 11px; }}"
+            f"QLabel#tbProjectInfo {{ color: {c('dim')}; background: transparent;"
+            f" border: 1px solid {c('line')}; border-radius: 4px; padding: 3px 8px;"
+            f" margin-right: 8px; font-family: {theme.FONT_MONO}; font-size: 11px; }}"
         )
         for b in self._tb_buttons:
             right = _HINT_PAD + (_HINT_GAP + _hint_width(b.hint()) if b.hint() else 0)

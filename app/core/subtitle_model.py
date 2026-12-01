@@ -133,6 +133,10 @@ class SubtitleProject:
     caption_style: str = ""
     # Nomi dati dall'utente alle voci: {"1": "Nico", "2": "Ema"}
     speaker_names: Dict[str, str] = field(default_factory=dict)
+    # Come è stato trascritto: formato ("film", "reel", "dinamico") e voci scelte ("off",
+    # "auto", "2"…). Vuoti = non noto (SRT importato, progetto vecchio)
+    subtitle_format: str = ""
+    speakers_setting: str = ""
 
     def __post_init__(self):
         # source_path è sempre una stringa (mai None)
@@ -145,6 +149,8 @@ class SubtitleProject:
         self.modified = False
         self.caption_style = ""
         self.speaker_names = {}
+        self.subtitle_format = ""
+        self.speakers_setting = ""
 
     def speaker_label(self, code: str) -> str:
         """Nome della voce ``code`` ("Persona 1" se non ne ha uno)."""

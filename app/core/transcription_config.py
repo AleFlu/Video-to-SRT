@@ -432,6 +432,32 @@ SPEAKERS_OFF = "off"
 SPEAKERS_AUTO = "auto"
 SPEAKER_CHOICES: Tuple[str, ...] = (SPEAKERS_OFF, SPEAKERS_AUTO, "2", "3", "4", "5", "6")
 
+_FORMAT_NAMES = {"film": "Film", "reel": "Reel", "dinamico": "Reel dinamico"}
+
+
+def format_name(subtitle_format: str) -> str:
+    """Nome del formato da mostrare ("Film", "Reel", "Reel dinamico"); "" se non noto."""
+    return _FORMAT_NAMES.get(subtitle_format or "", subtitle_format or "")
+
+
+def speakers_name(speakers: str) -> str:
+    """Voci scelte in parole ("1 voce", "voci automatiche", "2 voci"); "" se non note."""
+    if not speakers:
+        return ""
+    if speakers == SPEAKERS_OFF:
+        return "1 voce"
+    if speakers == SPEAKERS_AUTO:
+        return "voci automatiche"
+    return f"{speakers} voci"
+
+
+def project_summary(subtitle_format: str, speakers: str) -> str:
+    """Come è stato trascritto un progetto ("Film · 2 voci"); "" se non si sa (SRT
+    importato, progetto vecchio)."""
+    if not subtitle_format:
+        return ""
+    return " · ".join(p for p in (format_name(subtitle_format), speakers_name(speakers)) if p)
+
 
 # ── Configurazione completa ───────────────────────────────────────────────────
 

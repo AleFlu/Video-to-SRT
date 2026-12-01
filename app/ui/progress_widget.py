@@ -28,14 +28,23 @@ from PySide6.QtWidgets import (
 
 from core.constants import SUPPORTED_AUDIO_EXTS
 from core.transcription_worker import TranscriptionWorker
-from ui.widgets import ElidedLabel, fmt_size
+from ui.widgets import ElidedLabel
 from ui import icons, theme
 import platform_support
 
 log = logging.getLogger(__name__)
 
-_LANG_NAMES = {"it": "Italiano", "en": "Inglese", "es": "Spagnolo", "fr": "Francese",
-               "de": "Tedesco", "auto": "Rilevamento automatico"}
+def settings_summary(settings: dict, config=None) -> str:
+    """Riepilogo della trascrizione in corso: modello, formato, voci e VAD. ``config``
+    (TranscriptionConfig) dà formato e voci; None = predefiniti."""
+    from core.transcription_config import TranscriptionConfig, format_name, speakers_name
+    config = config or TranscriptionConfig()
+    return "  ·  ".join((
+        str(settings.get("model_size") or "—"),
+        format_name(config.readability.subtitle_format),
+        speakers_name(config.speakers),
+        f"VAD {'attivo' if settings.get('vad_filter') else 'disattivo'}",
+    ))
 
 # Thread sganciati da widget distrutti (vedi detach_and_stop): le tuple (thread,
 # worker) tengono vivi i wrapper Python finché il thread non termina.
@@ -416,7 +425,7 @@ class ProgressWidget(QWidget):
         root.setSpacing(0)
         outer.addWidget(left_w, 1)
 
-        # File: icona, nome, dimensione · estensione, impostazioni a destra
+        # File: icona e nome, riepilogo delle impostazioni a destra
         file_row = QHBoxLayout()
         file_row.setSpacing(12)
         self._file_icon = QLabel()
@@ -424,8 +433,6 @@ class ProgressWidget(QWidget):
         file_row.addWidget(self._file_icon)
         self.file_lbl = ElidedLabel("—")
         file_row.addWidget(self.file_lbl, 3)
-        self._file_meta = QLabel("")
-        file_row.addWidget(self._file_meta)
         self.cfg_lbl = ElidedLabel("—", Qt.ElideRight)
         self.cfg_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         file_row.addWidget(self.cfg_lbl, 4)
@@ -650,21 +657,10 @@ class ProgressWidget(QWidget):
         self.title_lbl.setText("Trascrizione in corso…")
         self.file_lbl.setText(Path(source_path).name)
         self.file_lbl.set_full_tooltip(source_path)
-        ext = Path(source_path).suffix.upper().lstrip(".")
-        size = fmt_size(source_path).replace(".", ",")
-        self._file_meta.setText(f"{size} · {ext}" if size else ext)
         self._file_icon.setPixmap(icons.pixmap(
             "audio" if Path(source_path).suffix.lower() in SUPPORTED_AUDIO_EXTS else "video",
             theme.qcolor("dim"), 20))
-        lang = _LANG_NAMES.get(settings.get("language"), str(settings.get("language") or "—"))
-        parts = [
-            str(settings.get("model_size", "—")),
-            lang,
-            f"VAD {'attivo' if settings.get('vad_filter') else 'disattivo'}",
-        ]
-        if settings.get("high_accuracy"):
-            parts.insert(3, "alta precisione")
-        self.cfg_lbl.setText("  ·  ".join(parts))
+        self.cfg_lbl.setText(settings_summary(settings, config))
         self.log.clear()
         self.progress.setValue(0)
         self._set_pct(0)
@@ -906,7 +902,6 @@ class ProgressWidget(QWidget):
         )
         mono = f"font-size: 12px; color: {c('dim')}; background: transparent;" \
                f" font-family: {theme.FONT_MONO};"
-        self._file_meta.setStyleSheet(mono)
         self.cfg_lbl.setStyleSheet(mono)
         self.pct_lbl.setStyleSheet(
             f"color: {c('text')}; background: transparent; font-family: {theme.FONT_MONO};"

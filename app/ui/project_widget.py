@@ -36,6 +36,7 @@ import platform_support
 from core import export_formats
 from core.burn_in import BurnInWorker
 from core.subtitle_model import SubtitleProject
+from core.transcription_config import TranscriptionConfig, project_summary
 from core.v2srt_io import load_project, is_v2srt, save_project, EXTENSION as V2SRT_EXT
 from core import subtitle_render
 from core.word_timing import word_spans
@@ -316,7 +317,7 @@ class ProjectWidget(QWidget):
         # Configurazione completa (parametri avanzati inclusi), ricordata come ultima usata
         config = self.home.current_config()
         write_config(QSettings("VideoSRT", "v2"), config, self.home.config_name())
-        self._pending_format = config.readability.subtitle_format
+        self._pending_config = config
         self._go_progress()
         self._set_title(Path(source_path).stem)
         self.status_text.emit("Trascrizione in corso…")
@@ -328,8 +329,12 @@ class ProjectWidget(QWidget):
         self._editor_loaded = False
 
         self.project.load_from_segments(segments, source_path)
+        config = getattr(self, "_pending_config", None) or TranscriptionConfig()
+        self.project.subtitle_format = config.readability.subtitle_format
+        self.project.speakers_setting = config.speakers
+        self._refresh_project_info()
         self._set_caption_style(
-            subtitle_render.default_caption_style(getattr(self, "_pending_format", "")))
+            subtitle_render.default_caption_style(self.project.subtitle_format))
 
         n = len(segments)
         self.status_text.emit(f"{n} sottotitoli · Trascrizione completata")
@@ -418,6 +423,12 @@ class ProjectWidget(QWidget):
         self.workspace.load_content(project.subtitles, project.source_path,
                                     project.speaker_names)
         self._set_caption_style(project.caption_style)
+        self._refresh_project_info()
+
+    def _refresh_project_info(self) -> None:
+        """Nell'editor: come è stato trascritto il progetto (formato e voci)."""
+        self.workspace.timeline.set_project_info(project_summary(
+            self.project.subtitle_format, self.project.speakers_setting))
 
     def _set_caption_style(self, key: str) -> None:
         """Stile dei sottotitoli sul video del progetto: anteprima, tab Esportazione e video
@@ -733,6 +744,7 @@ class ProjectWidget(QWidget):
         self.workspace.timeline.load_subtitles([])
         self.workspace.mark_saved()
         self._set_caption_style("")
+        self._refresh_project_info()
 
     def confirm_discard_changes(self) -> bool:
         """

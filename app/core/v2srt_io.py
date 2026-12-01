@@ -11,6 +11,8 @@ Schema:
   "settings": { ... },           # opzionale (salvato se disponibile)
   "caption_style": "evidenza",   # opzionale: stile dei sottotitoli sul video
   "speaker_names": {"1": "Nico"}, # opzionale: nomi dati alle voci
+  "subtitle_format": "reel",     # opzionale: formato della trascrizione
+  "speakers_setting": "2",       # opzionale: voci scelte per la trascrizione
   "subtitles": [
     { "start": 1.23, "end": 4.56, "text": "Ciao mondo", "speakers": ["1"] },
     ...
@@ -46,6 +48,10 @@ def save_project(project: SubtitleProject, output_path: str,
         data["caption_style"] = project.caption_style
     if project.speaker_names:
         data["speaker_names"] = dict(project.speaker_names)
+    if project.subtitle_format:
+        data["subtitle_format"] = project.subtitle_format
+    if project.speakers_setting:
+        data["speakers_setting"] = project.speakers_setting
     _write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -96,6 +102,10 @@ def load_project(path: str) -> Tuple[SubtitleProject, Dict]:
     if isinstance(names, dict):
         project.speaker_names = {str(k): str(v).strip() for k, v in names.items()
                                  if isinstance(v, str) and v.strip()}
+
+    for key in ("subtitle_format", "speakers_setting"):
+        value = data.get(key)
+        setattr(project, key, value if isinstance(value, str) else "")
 
     settings = data.get("settings") or {}
     if not isinstance(settings, dict):
