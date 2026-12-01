@@ -79,6 +79,22 @@ def check_vad() -> str:
     return "VAD Silero caricato"
 
 
+def check_speakers() -> str:
+    """Riconoscimento di chi parla: sherpa-onnx e i modelli inclusi si caricano e girano."""
+    import numpy as np
+
+    import engine
+    from core import diarization
+    models = engine.speaker_models_dir()
+    missing = diarization.missing_models(models)
+    if missing:
+        raise RuntimeError("modelli delle voci mancanti: " + ", ".join(missing))
+    rng = np.random.default_rng(0)
+    noise = (rng.standard_normal(3 * diarization.SAMPLE_RATE) * 0.01).astype(np.float32)
+    diarization.diarize(noise, models_dir=models)
+    return "sherpa-onnx e modelli delle voci caricati"
+
+
 def check_qt() -> str:
     from PySide6.QtCore import QByteArray
     from PySide6.QtMultimedia import QMediaFormat
@@ -152,6 +168,7 @@ CHECKS: List[Tuple[str, Callable[[], Optional[str]], bool]] = [
     ("encoder", check_encoders, True),
     ("CTranslate2", check_ctranslate2, True),
     ("VAD", check_vad, True),
+    ("voci", check_speakers, True),
     ("Qt", check_qt, True),
     ("esportazione", check_export_and_preprocess, True),
     ("ortografia", check_spelling, True),

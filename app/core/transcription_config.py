@@ -20,7 +20,8 @@ Formato del file (JSON UTF-8):
       "format": "videosrt-config",
       "version": 1,
       "transcription": {"model_size": "large-v3", "language": "it", "vad_filter": true,
-                        "high_accuracy": false, "beam_size": 5, "denoise": true},
+                        "high_accuracy": false, "beam_size": 5, "denoise": true,
+                        "speakers": "off"},
       "decoding": {"initial_prompts": {"it": "..."}, "glossary": ["machine learning", ...],
                    "temperature": [0.0, 0.2, 0.4, 0.6], "patience": 1.0,
                    "no_speech_threshold": 0.5, "log_prob_threshold": -1.2,
@@ -415,6 +416,12 @@ _SECTIONS = {
 }
 _BASIC_SECTION = "transcription"
 
+# Persone che parlano: "off" = una sola (niente riconoscimento delle voci), "auto" = numero
+# stimato, "2"…"6" = numero noto (``core.diarization``).
+SPEAKERS_OFF = "off"
+SPEAKERS_AUTO = "auto"
+SPEAKER_CHOICES: Tuple[str, ...] = (SPEAKERS_OFF, SPEAKERS_AUTO, "2", "3", "4", "5", "6")
+
 
 # ── Configurazione completa ───────────────────────────────────────────────────
 
@@ -431,6 +438,7 @@ class TranscriptionConfig:
     high_accuracy: bool = False
     beam_size: int = 5
     denoise: bool = True
+    speakers: str = SPEAKERS_OFF
     decoding: DecodingOptions = field(default_factory=DecodingOptions)
     vad: VadOptions = field(default_factory=VadOptions)
     readability: ReadabilityLimits = field(default_factory=ReadabilityLimits)
@@ -449,6 +457,12 @@ class TranscriptionConfig:
         for name in ("vad_filter", "high_accuracy", "denoise"):
             _check_bool(f"{p}.{name}", getattr(self, name))
         _set(self, "beam_size", _check_int(f"{p}.beam_size", self.beam_size, 1, 15))
+        speakers = str(self.speakers).strip().lower() if isinstance(
+            self.speakers, (str, int)) and not isinstance(self.speakers, bool) else None
+        if speakers not in SPEAKER_CHOICES:
+            raise _invalid(f"{p}.speakers", "deve essere " + ", ".join(
+                f'"{c}"' for c in SPEAKER_CHOICES), self.speakers)
+        _set(self, "speakers", speakers)
         for name, klass in _SECTIONS.items():
             if not isinstance(getattr(self, name), klass):
                 raise _invalid(name, f"deve essere un {klass.__name__}", getattr(self, name))
@@ -460,6 +474,16 @@ class TranscriptionConfig:
 
     def is_default(self) -> bool:
         return self == TranscriptionConfig()
+
+    @property
+    def find_speakers(self) -> bool:
+        """True se va riconosciuto chi parla."""
+        return self.speakers != SPEAKERS_OFF
+
+    @property
+    def num_speakers(self) -> Optional[int]:
+        """Numero di persone indicato; None se da stimare (o se non si riconoscono)."""
+        return int(self.speakers) if self.speakers.isdigit() else None
 
     # ── Serializzazione ──────────────────────────────────────────────────────
 
@@ -474,6 +498,7 @@ class TranscriptionConfig:
                 "high_accuracy": self.high_accuracy,
                 "beam_size": self.beam_size,
                 "denoise": self.denoise,
+                "speakers": self.speakers,
             },
         }
         for name in _SECTIONS:

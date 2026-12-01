@@ -27,7 +27,8 @@ app/                          # tutta l'applicazione
 │   ├── srt_io.py, v2srt_io.py   # lettura/scrittura SRT/VTT/TXT/ASS e progetto .v2srt
 │   ├── export_formats.py     # formati di esportazione (etichetta, filtro, scrittura): unica tabella
 │   ├── transcription_worker.py  # QThread che chiama engine
-│   ├── transcription_config.py  # configurazione .vsrtconfig (decodifica, glossario, VAD, leggibilità)
+│   ├── transcription_config.py  # configurazione .vsrtconfig (decodifica, glossario, VAD, leggibilità, voci)
+│   ├── diarization.py        # chi parla e quando (sherpa-onnx) e voce di ogni parola
 │   ├── whisper_models.py     # catalogo modelli, modello consigliato (RAM/GPU), cache HF, download
 │   ├── burn_in.py            # video MP4 con i sottotitoli impressi (Qt disegna, ffmpeg overlay)
 │   ├── spelling.py           # ortografia italiana (pyspellchecker) e parole incerte di Whisper
@@ -176,12 +177,23 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
 - **Una sola strada per esportare**: finestra Esporta (⌘S), tab Esportazione, menu dell'editor e
   Salva progetto (⇧⌘S) usano `core.export_formats` e `ui.export_dialogs`
   (`ProjectWidget._save_as`). Un formato nuovo si aggiunge solo in `FORMATS`.
+- **Chi parla** (`core.diarization`, piano in `docs/plans/dialoghi-e-personaggi.md`): con
+  `speakers` ≠ "off" il motore diarizza l'audio **originale** (non quello ripulito per
+  Whisper) con sherpa-onnx, ogni parola prende la voce del turno con più sovrapposizione,
+  l'impaginazione taglia a ogni cambio di voce e `make_dialogues` unisce due battute brevi e
+  complete in "- …\n- …" (guida Netflix: trattino e spazio su entrambe le righe, una voce per
+  riga; mai nei reel). `Subtitle.speakers` = una voce, o due per un dialogo; i nomi stanno nel
+  modello della tabella e in `SubtitleProject.speaker_names` (.v2srt, campi facoltativi).
+  L'a capo dell'esportazione rispetta gli a capo già presenti (dialoghi). Mai bloccante:
+  senza sherpa-onnx o modelli i sottotitoli escono senza voci. Modelli in `_build_speakers/`
+  (`tools/scarica_modelli_voci.py`, SHA-256), inclusi nell'app in `speaker_models/`;
+  `tools/diarizza_prova.py` mostra chi parla su una clip. Predefinito "off".
 - **Benchmark prima/dopo**: `tools/benchmark.py <cartella clip> prima.json`, poi dopo la modifica
   `... dopo.json --confronta prima.json`: testo identico e tempi per clip (WER se c'è un
   riferimento in `<cartella>/riferimenti/`). Da usare per ogni modifica al motore. Con un
   riferimento misura anche punteggiatura (F1 di punti/? e virgole), maiuscole e WER dei primi
   30 s (zona del prompt iniziale) contro il resto; `--prompt attuale|istruzioni|nessuno` prova un
-  altro prompt, `--riassunto a.json b.json …` confronta esecuzioni salvate. Clip di prova con
+  altro prompt, `--voci auto|2…` attiva il riconoscimento di chi parla, `--riassunto a.json b.json …` confronta esecuzioni salvate. Clip di prova con
   riferimento: `tools/prepara_fleurs.py <cartella> --mb 50` (FLEURS italiano, CC-BY 4.0,
   frasi unite in clip da ~2 min).
 - **Editor modificato + nuova apertura**: chiedere sempre conferma prima di sovrascrivere; una sola

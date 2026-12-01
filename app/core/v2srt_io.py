@@ -9,11 +9,15 @@ Schema:
   "version": 1,
   "source_path": "/path/al/video.mp4",
   "settings": { ... },           # opzionale (salvato se disponibile)
+  "speaker_names": {"1": "Nico"}, # opzionale: nomi dati alle voci
   "subtitles": [
-    { "start": 1.23, "end": 4.56, "text": "Ciao mondo" },
+    { "start": 1.23, "end": 4.56, "text": "Ciao mondo", "speakers": ["1"] },
     ...
   ]
 }
+
+Voci e nomi sono campi facoltativi: la versione resta 1 e le versioni dell'app che non li
+conoscono li ignorano.
 """
 
 from __future__ import annotations
@@ -37,6 +41,8 @@ def save_project(project: SubtitleProject, output_path: str,
         "settings": settings or {},
         "subtitles": [s.to_dict() for s in project.subtitles],
     }
+    if project.speaker_names:
+        data["speaker_names"] = dict(project.speaker_names)
     _write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -81,6 +87,10 @@ def load_project(path: str) -> Tuple[SubtitleProject, Dict]:
     project = SubtitleProject()
     project.subtitles = subtitles
     project.source_path = str(data.get("source_path") or "")
+    names = data.get("speaker_names")
+    if isinstance(names, dict):
+        project.speaker_names = {str(k): str(v).strip() for k, v in names.items()
+                                 if isinstance(v, str) and v.strip()}
 
     settings = data.get("settings") or {}
     if not isinstance(settings, dict):

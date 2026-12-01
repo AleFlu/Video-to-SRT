@@ -12,6 +12,7 @@ from dataclasses import replace
 
 from PySide6.QtGui import QUndoCommand
 
+from core.subtitle_layout import dialogue_text, is_dialogue
 from core.subtitle_model import Subtitle
 from core.subtitle_table_model import (
     SubtitleTableModel, COL_START, COL_END, COL_TEXT
@@ -105,6 +106,9 @@ class SplitSubtitleCommand(QUndoCommand):
         orig = self._original
         if orig is None:
             return
+        if len(orig.speakers) == 2 and is_dialogue(orig.text):
+            self._split_dialogue(orig)
+            return
         text = orig.text
         pos = max(1, min(len(text) - 1, self.split_pos))
 
@@ -148,14 +152,28 @@ class SplitSubtitleCommand(QUndoCommand):
         left = Subtitle(start=orig.start, end=mid_time, text=left_text,
                         confidence=orig.confidence,
                         asr_text=left_text if fresh else orig.asr_text,
-                        uncertain=orig.uncertain)
+                        uncertain=orig.uncertain, speakers=orig.speakers)
         right = Subtitle(start=mid_time, end=orig.end, text=right_text,
                          confidence=orig.confidence,
                          asr_text=right_text if fresh else orig.asr_text,
-                         uncertain=orig.uncertain)
+                         uncertain=orig.uncertain, speakers=orig.speakers)
 
         self.model.replace_subtitle(self.row, left)
         self.model.insert_subtitle(self.row + 1, right)
+
+    def _split_dialogue(self, orig: Subtitle) -> None:
+        """Un dialogo si divide sempre tra le due battute: ognuna torna un sottotitolo
+        della sua voce, senza trattino; il tempo si divide in proporzione al testo."""
+        lines = [ln.strip().lstrip("-–").strip() for ln in orig.text.split("\n") if ln.strip()]
+        first, second = lines[0], " ".join(lines[1:])
+        mid = orig.start + (orig.end - orig.start) * len(first) / max(1, len(first) + len(second))
+        fresh = orig.unedited
+        self.model.replace_subtitle(self.row, replace(
+            orig, end=mid, text=first, asr_text=first if fresh else orig.asr_text,
+            speakers=orig.speakers[:1]))
+        self.model.insert_subtitle(self.row + 1, replace(
+            orig, start=mid, text=second, asr_text=second if fresh else orig.asr_text,
+            speakers=orig.speakers[1:]))
 
     def undo(self):
         if self._original is None:
@@ -180,7 +198,14 @@ class MergeWithNextCommand(QUndoCommand):
     def redo(self):
         if self._current is None or self._next is None:
             return
-        merged_text = (self._current.text + " " + self._next.text).strip()
+        cur, nxt = self._current, self._next
+        speakers = cur.speakers or nxt.speakers
+        merged_text = (cur.text + " " + nxt.text).strip()
+        if (len(cur.speakers) == 1 and len(nxt.speakers) == 1
+                and cur.speakers != nxt.speakers):
+            # due voci diverse: il risultato è un dialogo, una voce per riga
+            merged_text = dialogue_text([cur.text, nxt.text])
+            speakers = cur.speakers + nxt.speakers
         merged = Subtitle(
             start=self._current.start,
             end=self._next.end,
@@ -189,6 +214,7 @@ class MergeWithNextCommand(QUndoCommand):
             asr_text=" ".join(t for t in (self._current.asr_text, self._next.asr_text) if t),
             uncertain=self._current.uncertain + tuple(
                 w for w in self._next.uncertain if w not in self._current.uncertain),
+            speakers=speakers,
         )
         self.model.remove_subtitle(self.row + 1)
         self.model.replace_subtitle(self.row, merged)
@@ -288,3 +314,45 @@ class InsertSubtitleCommand(QUndoCommand):
 
     def undo(self):
         self.model.remove_subtitle(self.row)
+
+
+class SetSpeakersCommand(QUndoCommand):
+    """Cambia chi parla in un sottotitolo (una voce, o due per un dialogo)."""
+
+    def __init__(self, model: SubtitleTableModel, row: int, speakers: tuple):
+        super().__init__("Cambia chi parla")
+        self.model = model
+        self.row = row
+        self._old = tuple(model.subtitle_at(row).speakers)
+        self._new = tuple(speakers)
+
+    def redo(self):
+        sub = self.model.subtitle_at(self.row)
+        if sub is not None:
+            self.model.replace_subtitle(self.row, replace(sub, speakers=self._new))
+
+    def undo(self):
+        sub = self.model.subtitle_at(self.row)
+        if sub is not None:
+            self.model.replace_subtitle(self.row, replace(sub, speakers=self._old))
+
+
+class RenameSpeakerCommand(QUndoCommand):
+    """Dà un nome a una voce ("" = torna "Persona N")."""
+
+    def __init__(self, model: SubtitleTableModel, code: str, name: str):
+        super().__init__("Rinomina persona")
+        self.model = model
+        self._old = model.speaker_names()
+        self._new = dict(self._old)
+        name = " ".join(str(name).split())
+        if name:
+            self._new[code] = name
+        else:
+            self._new.pop(code, None)
+
+    def redo(self):
+        self.model.set_speaker_names(self._new)
+
+    def undo(self):
+        self.model.set_speaker_names(self._old)

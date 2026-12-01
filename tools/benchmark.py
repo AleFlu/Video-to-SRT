@@ -193,25 +193,26 @@ def reference_counts(good, rows, ranges) -> dict:
     return counts
 
 
-def make_config(model: str, prompt: str):
-    """Configurazione predefinita dell'app con il prompt iniziale scelto per l'italiano."""
+def make_config(model: str, prompt: str, speakers: str = "off"):
+    """Configurazione predefinita dell'app con il prompt iniziale scelto per l'italiano e
+    il riconoscimento di chi parla (``speakers``: "off", "auto", "2"…)."""
     from core.transcription_config import TranscriptionConfig
 
-    config = TranscriptionConfig(model_size=model)
+    config = TranscriptionConfig(model_size=model, speakers=speakers)
     if prompt == "attuale":
         return config
     prompts = () if prompt == "nessuno" else (("it", INSTRUCTION_PROMPT),)
     return replace(config, decoding=replace(config.decoding, initial_prompts=prompts))
 
 
-def run(folder: Path, model: str, prompt: str = "attuale") -> dict:
+def run(folder: Path, model: str, prompt: str = "attuale", speakers: str = "off") -> dict:
     import engine
     from core.srt_io import parse_srt
 
-    config = make_config(model, prompt)
+    config = make_config(model, prompt, speakers)
     t0 = time.perf_counter()
     engine._get_or_load_model(model)
-    result = {"model": model, "prompt": prompt,
+    result = {"model": model, "prompt": prompt, "speakers": speakers,
               "load_s": round(time.perf_counter() - t0, 1), "clips": {}}
     refs = folder / "riferimenti"
     for clip in sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTS):
@@ -222,8 +223,11 @@ def run(folder: Path, model: str, prompt: str = "attuale") -> dict:
             config=config)
         secs = time.perf_counter() - t
         rows = [(s["start"], s["end"], s["text"]) for s in subs]
+        voices = [list(s.get("speakers", ())) for s in subs]
         entry = {"secs": round(secs, 1), "n_subs": len(rows),
                  "subs": [[round(a, 3), round(b, 3), x] for a, b, x in rows]}
+        if any(voices):
+            entry["voci"] = voices
         ref = refs / f"{clip.stem}.srt"
         if ref.exists():
             ranges = ignored_ranges(refs / f"{clip.stem}.ignora.txt")
@@ -299,6 +303,8 @@ def main() -> int:
     ap.add_argument("--modello", default="large-v3")
     ap.add_argument("--prompt", choices=("attuale", "istruzioni", "nessuno"), default="attuale",
                     help="prompt iniziale italiano: quello dell'app, il vecchio a istruzioni, nessuno")
+    ap.add_argument("--voci", default="off",
+                    help="chi parla: off (predefinito), auto, oppure il numero di persone")
     ap.add_argument("--confronta", type=Path, help="JSON di un'esecuzione precedente")
     ap.add_argument("--riassunto", type=Path, nargs="+", help="JSON da mettere a confronto")
     args = ap.parse_args()
@@ -311,7 +317,7 @@ def main() -> int:
     if args.confronta:
         args.confronta = args.confronta.resolve()
     os.chdir(Path(__file__).resolve().parent.parent / "app")
-    result = run(args.cartella, args.modello, args.prompt)
+    result = run(args.cartella, args.modello, args.prompt, args.voci)
     args.uscita.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     if args.confronta:
         return 0 if compare(json.loads(args.confronta.read_text(encoding="utf-8")), result) else 1

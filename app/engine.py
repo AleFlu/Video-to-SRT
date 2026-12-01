@@ -30,7 +30,7 @@ from core.subtitle_layout import (
 )
 from core.transcription_config import ITALIAN_PROMPT  # noqa: F401 — riesportata per compatibilità
 from core.transcription_config import TranscriptionConfig, VadOptions
-from core import whisper_models
+from core import diarization, whisper_models
 from platform_support import (
     cpu_threads, ffmpeg_executable_name, subprocess_kwargs, total_ram_bytes,
 )
@@ -233,6 +233,16 @@ def get_bundled_model_dir() -> Optional[str]:
         if d.exists() and any(d.iterdir()):
             return str(d)
     return None
+
+
+def speaker_models_dir() -> Optional[str]:
+    """Cartella dei modelli per riconoscere chi parla: inclusi nell'app o, durante lo
+    sviluppo, ``_build_speakers/`` nella root (``tools/scarica_modelli_voci.py``)."""
+    if _is_frozen():
+        d = Path(sys._MEIPASS) / "speaker_models"
+    else:
+        d = Path(__file__).resolve().parent.parent / "_build_speakers"
+    return str(d) if d.is_dir() else None
 
 
 def _copy_bundled_vad(bundle_dir: Path) -> None:
@@ -539,7 +549,7 @@ def preload_model(model_size: str = DEFAULT_MODEL,
 # ============================================================
 def _build_subtitles(raw_segments: Sequence[Any], rules: LayoutRules,
                      audio_end: Optional[float], italian: bool,
-                     light_punct: bool = False) -> List[Dict]:
+                     light_punct: bool = False, turns: Sequence[Any] = ()) -> List[Dict]:
     """Segmenti Whisper → sottotitoli definitivi ``{"start", "end", "text", "confidence",
     "uncertain", "asr_text"}``.
 
@@ -547,9 +557,10 @@ def _build_subtitles(raw_segments: Sequence[Any], rules: LayoutRules,
     italiane); qui si aggiunge solo la correzione del code-switching se la lingua
     effettiva è l'italiano. Il testo non va a capo (lo fa l'esportazione) e i tempi sono
     già quelli finali: nessuno li deve ritoccare dopo. ``light_punct`` (formato reel)
-    toglie punto e virgola in fondo a ogni sottotitolo.
+    toglie punto e virgola in fondo a ogni sottotitolo. ``turns`` (chi parla e quando,
+    ``core.diarization``) dà le voci ai sottotitoli: tagli ai cambi di voce e dialoghi.
     """
-    subs = layout(raw_segments, rules, audio_end=audio_end)
+    subs = layout(raw_segments, rules, audio_end=audio_end, turns=turns)
     for sub in subs:
         if italian:
             sub["text"] = _postprocess_codeswitching(sub["text"])
@@ -1025,6 +1036,7 @@ def transcribe(
             audio_path, model_size=model_size, beam_size=beam_size, vad_filter=vad_filter,
             language=language, config=config, cancel_event=cancel_event,
             on_status=on_status, on_progress=on_progress, on_text=on_text, on_audio=on_audio,
+            source_path=input_path,
         )
     finally:
         if preprocessed_path:
@@ -1047,8 +1059,11 @@ def _transcribe_faster_whisper(
     on_progress: Optional[Callable],
     on_text: Optional[Callable[[float, str], None]],
     on_audio: Optional[Callable[[float, float], None]],
+    source_path: Optional[str] = None,
 ) -> List[Dict]:
-    """Backend standard: decodifica, recupero del parlato saltato, sottotitoli (15–100 %)."""
+    """Backend standard: decodifica, recupero del parlato saltato, voci, sottotitoli
+    (15–100 %). Le voci si riconoscono sull'audio originale ``source_path`` (i modelli sono
+    addestrati su registrazioni non filtrate), non su quello ripulito per Whisper."""
     status = on_status or _noop
     progress = on_progress or _noop
 
@@ -1076,9 +1091,17 @@ def _transcribe_faster_whisper(
         _close_iter(segments_iter)
 
     # Tratti di parlato che Whisper ha saltato (con o senza filtro VAD): ritrascritti
-    raw_segments = _recover_with_audio(model, audio_path, raw_segments, params,
+    _check_cancel(cancel_event)
+    audio_pcm = _load_pcm(audio_path)
+    raw_segments = _recover_with_audio(model, audio_pcm, raw_segments, params,
                                        language or info.language, config, cancel_event,
                                        on_status)
+
+    # Chi parla e quando (se richiesto), sull'audio originale: 90–97 %
+    speaker_pcm = audio_pcm
+    if config.find_speakers and source_path and source_path != audio_path:
+        speaker_pcm = _load_pcm(source_path)
+    turns = _find_speakers(speaker_pcm, config, cancel_event, status, progress)
 
     # Composizione dei sottotitoli: divisione, testo e tempi definitivi
     _check_cancel(cancel_event)
@@ -1086,7 +1109,7 @@ def _transcribe_faster_whisper(
     italian = language == "it" or (language is None and info.language == "it")
     collected = _build_subtitles(raw_segments, config.readability.layout_rules(),
                                  info.duration or None, italian,
-                                 config.readability.light_punctuation)
+                                 config.readability.light_punctuation, turns)
 
     status(f"Trascrizione completata: {len(collected)} sottotitoli")
     progress(1.0)
@@ -1193,24 +1216,57 @@ def _collect_segments(first_seg, segments_iter, duration: float,
     return raw_segments
 
 
-def _recover_with_audio(model, audio_path: str, raw_segments: list, params: Dict[str, Any],
+def _load_pcm(audio_path: str):
+    """Audio decodificato per recupero del parlato e voci; None se non si riesce (entrambi
+    sono extra, mai bloccanti)."""
+    try:
+        return _decode_pcm(audio_path)
+    except Exception as e:  # noqa: BLE001 — recupero e voci sono extra, mai bloccanti
+        logger.warning("Audio decodificato non disponibile: %s", e)
+        return None
+
+
+def _recover_with_audio(model, audio_pcm, raw_segments: list, params: Dict[str, Any],
                         language: Optional[str], config: TranscriptionConfig,
                         cancel_event: Optional[threading.Event],
                         on_status: Optional[Callable]) -> list:
-    """Ritrascrive il parlato saltato da Whisper; senza audio decodificato si salta
-    (il recupero è un extra, mai bloccante)."""
-    _check_cancel(cancel_event)
-    try:
-        audio_pcm = _decode_pcm(audio_path)
-    except Exception as e:  # noqa: BLE001 — il recupero è un extra, mai bloccante
-        logger.warning("Audio per il recupero del parlato saltato non disponibile: %s", e)
-        return raw_segments
+    """Ritrascrive il parlato saltato da Whisper; senza audio decodificato si salta."""
     if audio_pcm is None:
         return raw_segments
     return _recover_skipped_speech(
         model, audio_pcm, raw_segments, config.vad.as_dict(), dict(params, language=language),
         cancel_event=cancel_event, on_status=on_status,
     )
+
+
+def _find_speakers(audio_pcm, config: TranscriptionConfig,
+                   cancel_event: Optional[threading.Event], status: Callable,
+                   progress: Callable) -> list:
+    """Turni di chi parla (``core.diarization``) se la configurazione lo chiede.
+
+    Mai bloccante: senza audio, modelli o sherpa-onnx (o per un errore) i sottotitoli
+    escono senza voci e lo stato lo dice. Avanzamento 90–97 %.
+    """
+    if not config.find_speakers:
+        return []
+    _check_cancel(cancel_event)
+    if audio_pcm is None:
+        status("⚠️ Riconoscimento di chi parla non riuscito (audio non leggibile)")
+        return []
+    status("Riconoscimento di chi parla...")
+    try:
+        turns = diarization.diarize(
+            audio_pcm, num_speakers=config.num_speakers, models_dir=speaker_models_dir(),
+            cancel_event=cancel_event, on_progress=lambda f: progress(0.90 + 0.07 * f))
+    except Exception as e:  # noqa: BLE001 — le voci sono un extra, mai bloccanti
+        logger.warning("Riconoscimento di chi parla non riuscito: %s", e)
+        status(f"⚠️ Riconoscimento di chi parla non disponibile ({e}): sottotitoli senza voci")
+        return []
+    _check_cancel(cancel_event)
+    voices = len({t.speaker for t in turns})
+    status(f"Persone che parlano: {voices}" if voices else "Nessuna voce riconosciuta")
+    progress(0.97)
+    return turns
 
 
 # ============================================================

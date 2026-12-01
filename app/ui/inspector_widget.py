@@ -17,10 +17,11 @@ from PySide6.QtCore import Qt, Signal, QEvent
 from PySide6.QtGui import QFontMetrics, QTextCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QDoubleSpinBox,
-    QPlainTextEdit, QFrame, QPushButton, QScrollArea
+    QPlainTextEdit, QFrame, QPushButton, QScrollArea, QComboBox, QInputDialog
 )
 
 from core.spelling import SPELLER
+from core.subtitle_layout import is_dialogue
 from core.subtitle_table_model import SubtitleTableModel
 from core.transcription_config import active_readability
 from ui import icons, theme
@@ -58,6 +59,8 @@ class InspectorWidget(QWidget):
     start_committed      = Signal(int, float)     # row, new_start
     end_committed        = Signal(int, float)     # row, new_end
     shift_requested      = Signal(int, float)     # row, delta_seconds (sposta start+end atomicamente)
+    speakers_committed   = Signal(int, tuple)     # row, voci (una, o due per un dialogo)
+    rename_requested     = Signal(str, str)       # codice della voce, nuovo nome
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -141,6 +144,30 @@ class InspectorWidget(QWidget):
         self.dur_label = QLabel("—")
         self.dur_label.setObjectName("inspectorValue")
         grid.addWidget(self.dur_label, 2, 1)
+
+        # Chi parla: una voce (due menu per un dialogo, una voce per riga) + nome
+        who_lbl = QLabel("Chi parla")
+        who_lbl.setObjectName("inspectorLabel")
+        grid.addWidget(who_lbl, 3, 0)
+        who_row = QHBoxLayout()
+        who_row.setContentsMargins(0, 0, 0, 0)
+        who_row.setSpacing(6)
+        self.speaker_combos = []
+        for k in range(2):
+            combo = QComboBox()
+            combo.setAccessibleName("Chi parla" if k == 0 else "Chi parla nella seconda riga")
+            combo.setFixedHeight(28)
+            combo.activated.connect(self._on_speaker_chosen)
+            who_row.addWidget(combo, 1)
+            self.speaker_combos.append(combo)
+        who_lbl.setBuddy(self.speaker_combos[0])
+        self.rename_btn = QPushButton("Nome…")
+        self.rename_btn.setObjectName("inspectorShift")
+        self.rename_btn.setToolTip("Dai un nome a questa persona (vale per tutti i sottotitoli)")
+        self.rename_btn.setAccessibleName("Dai un nome alla persona")
+        self.rename_btn.clicked.connect(self._on_rename)
+        who_row.addWidget(self.rename_btn)
+        grid.addLayout(who_row, 3, 1)
         layout.addLayout(grid)
 
         # ---- Sposta inizio e fine: 4 colonne, ordine −100 −10 +10 +100 ----
@@ -246,8 +273,9 @@ class InspectorWidget(QWidget):
         SPELLER.notifier.changed.connect(self._update_issues)
 
     def focus_chain(self) -> list:
-        """Campi nell'ordine di Tab: Inizio → Fine → spostamenti → Testo."""
-        return [self.start_spin, self.end_spin, *self._shift_buttons, self.text_edit]
+        """Campi nell'ordine di Tab: Inizio → Fine → chi parla → spostamenti → Testo."""
+        return [self.start_spin, self.end_spin, *self.speaker_combos, self.rename_btn,
+                *self._shift_buttons, self.text_edit]
 
     # ---- Tema ----
     @staticmethod
@@ -284,7 +312,8 @@ class InspectorWidget(QWidget):
 
     # ---- Utilities UI ----
     def _set_enabled(self, on: bool):
-        for w in (self.start_spin, self.end_spin, self.text_edit, *self._shift_buttons):
+        for w in (self.start_spin, self.end_spin, self.text_edit, *self._shift_buttons,
+                  *self.speaker_combos, self.rename_btn):
             w.setEnabled(on)
 
     # ---- Interfaccia pubblica ----
@@ -331,6 +360,7 @@ class InspectorWidget(QWidget):
             self.text_edit.setPlainText("")
             self._updating = False
             self.dur_label.setText("—")
+            self._refresh_speakers(None)
             self.char_count_label.setText("0 caratteri")
             self.cps_label.setText("— CPS")
             self._clear_issue_rows()
@@ -361,8 +391,71 @@ class InspectorWidget(QWidget):
         self._updating = False
 
         self.dur_label.setText(f"{sub.duration:.2f} s")
+        self._refresh_speakers(sub)
         self._update_text_stats(sub.text, sub.duration)
         self._update_issues()
+
+    # ---- Chi parla ----
+    def _speaker_choices(self, sub) -> list:
+        """(etichetta, codice) per i menu: nessuna, le voci usate, una persona nuova."""
+        m = self._model
+        used = set(m.speakers_used()) | set(sub.speakers)
+        codes = sorted(used, key=lambda c: (len(c), c))
+        numbers = [int(c) for c in codes if c.isdigit()]
+        new = str(max(numbers, default=0) + 1)
+        choices = [("Non indicata", "")] + [(m.speaker_label(c), c) for c in codes]
+        choices.append((f"{m.speaker_label(new)} (nuova)", new))
+        return choices
+
+    def _refresh_speakers(self, sub) -> None:
+        combos = self.speaker_combos
+        self._updating = True
+        try:
+            for combo in combos:
+                combo.clear()
+            if sub is None or self._model is None:
+                combos[1].hide()
+                self.rename_btn.setEnabled(False)
+                return
+            dialogue = len(sub.speakers) == 2 or is_dialogue(sub.text)
+            combos[1].setVisible(dialogue)
+            choices = self._speaker_choices(sub)
+            for k, combo in enumerate(combos):
+                for label, code in choices:
+                    combo.addItem(label, code)
+                code = sub.speakers[k] if k < len(sub.speakers) else ""
+                combo.setCurrentIndex(max(0, combo.findData(code)))
+            self.rename_btn.setEnabled(bool(sub.speakers))
+        finally:
+            self._updating = False
+
+    def _on_speaker_chosen(self, _index: int) -> None:
+        if self._updating or self._current_row is None or self._model is None:
+            return
+        sub = self._model.subtitle_at(self._current_row)
+        if sub is None:
+            return
+        combos = [c for c in self.speaker_combos if not c.isHidden()]
+        speakers = tuple(c.currentData() for c in combos if c.currentData())
+        if speakers != tuple(sub.speakers):
+            self.speakers_committed.emit(self._current_row, speakers)
+
+    def _on_rename(self, _checked: bool = False) -> None:
+        if self._current_row is None or self._model is None:
+            return
+        sub = self._model.subtitle_at(self._current_row)
+        if sub is None or not sub.speakers:
+            return
+        code = sub.speakers[0]
+        if len(sub.speakers) > 1 and self.speaker_combos[1].hasFocus():
+            code = sub.speakers[1]
+        current = self._model.speaker_names().get(code, "")
+        name, ok = QInputDialog.getText(
+            self, "Nome della persona",
+            f"Nome per «{self._model.speaker_label(code)}» (vuoto = Persona {code}):",
+            text=current)
+        if ok and name.strip() != current:
+            self.rename_requested.emit(code, name.strip())
 
     def _update_text_stats(self, text: str, duration: float):
         txt = text.strip()

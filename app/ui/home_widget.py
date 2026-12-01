@@ -11,8 +11,8 @@ Layout (mockup Home.dc.html): banco di lavoro a tutta larghezza, due colonne.
   └────────────────────────────────┴────────────────────────────────────────┘
 
 Configurazione: i controlli mostrano le scelte di base di una TranscriptionConfig
-(core.transcription_config), il glossario e il formato dei sottotitoli (Film e TV o
-Reel: readability.subtitle_format e i suoi valori); gli altri parametri avanzati
+(core.transcription_config), il glossario, il formato dei sottotitoli (Film e TV o
+Reel: readability.subtitle_format e i suoi valori) e le persone che parlano (``speakers``); gli altri parametri avanzati
 (decodifica, VAD Silero, leggibilità) non hanno controlli e vengono da File → Importa
 configurazione….
 L'intestazione del pannello indica da dove vengono (predefiniti o nome del file
@@ -130,11 +130,31 @@ def _line_edit_ss() -> str:
     )
 
 
+# Persone che parlano (core.transcription_config.SPEAKER_CHOICES)
+SPEAKER_CHOICES_UI = (
+    ("Una sola", "off"),
+    ("Riconosci da sola", "auto"),
+    ("2 persone", "2"), ("3 persone", "3"), ("4 persone", "4"), ("5 persone", "5"),
+    ("6 persone", "6"),
+)
+
 # Formati dei sottotitoli (core.transcription_config.FORMAT_PRESETS)
 FORMAT_CHOICES = (
     ("Film e TV — fino a 2 righe", "film"),
     ("Reel e social — 1 riga", "reel"),
 )
+
+
+def _speakers_unavailable_reason() -> str:
+    """Perché il riconoscimento di chi parla non si può usare qui ("" se si può)."""
+    import engine
+    from core import diarization
+    models_dir = engine.speaker_models_dir()
+    if diarization.missing_models(models_dir):
+        return "modelli delle voci non inclusi"
+    if not diarization.available(models_dir):
+        return "sherpa-onnx non installato"
+    return ""
 
 
 class _SettingsRows(QWidget):
@@ -244,7 +264,8 @@ class HomeWidget(QWidget):
 
         # Ordine di tab: file → impostazioni → avvio
         chain = [self.drop, self.model_combo, self.lang_combo, self.glossary_edit,
-                 self.format_combo, self.vad_toggle, self.accuracy_toggle,
+                 self.format_combo, self.speakers_combo, self.vad_toggle,
+                 self.accuracy_toggle,
                  self.start_btn]
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
@@ -281,6 +302,7 @@ class HomeWidget(QWidget):
         self.vad_toggle._apply_palette()
         self.accuracy_toggle._apply_palette()
         self.format_combo.setStyleSheet(ss)
+        self.speakers_combo.setStyleSheet(ss)
         self._apply_accuracy_palette()
         self._set_start_btn_state(self._source_path is not None)
         self.update()
@@ -530,6 +552,29 @@ class HomeWidget(QWidget):
         self._set_format(self._config.readability.subtitle_format)
         fl.addWidget(self.format_combo)
         lay.addWidget(row_f)
+
+        # Persone che parlano: tagli ai cambi di voce e dialoghi con il trattino
+        row_s, sl = self._set_row()
+        sl.addWidget(self._field("Persone che parlano"))
+        sl.addSpacing(6)
+        self.speakers_combo = QComboBox()
+        self.speakers_combo.setAccessibleName("Persone che parlano")
+        self.speakers_combo.setStyleSheet(ss)
+        for label, code in SPEAKER_CHOICES_UI:
+            self.speakers_combo.addItem(label, code)
+        self._set_speakers(self._config.speakers)
+        self._speakers_reason = _speakers_unavailable_reason()
+        if self._speakers_reason:
+            self.speakers_combo.setEnabled(False)
+            self.speakers_combo.setToolTip(
+                f"Riconoscimento di chi parla non disponibile: {self._speakers_reason}")
+        else:
+            self.speakers_combo.setToolTip(
+                "Con più persone l'app riconosce chi parla: un sottotitolo non mescola due\n"
+                "voci e gli scambi veloci diventano dialoghi con il trattino.\n"
+                "Se sai quante sono, indicalo: il risultato è più preciso.")
+        sl.addWidget(self.speakers_combo)
+        lay.addWidget(row_s)
 
         # Glossario: termini inglesi, marchi, nomi propri (hotwords di faster-whisper)
         row_g, gl = self._set_row()
@@ -814,6 +859,7 @@ class HomeWidget(QWidget):
         self.beam_spin.setValue(config.beam_size)
         self.glossary_edit.setText(", ".join(config.decoding.glossary))
         self._set_format(config.readability.subtitle_format)
+        self._set_speakers(config.speakers)
         self._update_config_label()
 
     def current_config(self) -> TranscriptionConfig:
@@ -840,6 +886,8 @@ class HomeWidget(QWidget):
             beam_size=self.beam_spin.value(),
             decoding=replace(self._config.decoding, glossary=glossary),
             readability=readability,
+            speakers=(self.speakers_combo.currentData() or "off")
+            if self.speakers_combo.isEnabled() else self._config.speakers,
         )
 
     def config_name(self) -> str:
@@ -870,6 +918,10 @@ class HomeWidget(QWidget):
         fmt = cfg.readability.subtitle_format
         return (cfg.decoding, cfg.vad, cfg.readability, cfg.denoise) == (
             base.decoding, base.vad, base.readability.with_format(fmt), base.denoise)
+
+    def _set_speakers(self, speakers: str) -> None:
+        i = self.speakers_combo.findData(speakers)
+        self.speakers_combo.setCurrentIndex(max(0, i))
 
     def _set_format(self, subtitle_format: str) -> None:
         i = self.format_combo.findData(subtitle_format)

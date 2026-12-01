@@ -7,12 +7,28 @@ In Step 2 diventerà la base del QAbstractTableModel per l'editor.
 
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 
 def is_unedited(text: str, asr_text: str) -> bool:
     """True se il testo è ancora quello della trascrizione (a meno degli spazi)."""
     return bool(asr_text) and " ".join(text.split()) == " ".join(asr_text.split())
+
+
+def parse_speakers(value) -> Tuple[str, ...]:
+    """Voci di un sottotitolo da JSON: lista di codici (stringhe o numeri) → tupla di
+    stringhe; qualsiasi altra cosa → ()."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    out = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, (str, int)):
+            return ()
+        code = str(v).strip()
+        if not code:
+            return ()
+        out.append(code)
+    return tuple(out)
 
 
 @dataclass
@@ -28,6 +44,10 @@ class Subtitle:
     # sono segnalate dal controllo ortografico. Vuoti per sottotitoli importati.
     asr_text: str = ""
     uncertain: Tuple[str, ...] = ()
+    # Chi parla (``core.diarization``): una voce, oppure una per riga in un dialogo
+    # ("- …\n- …"). Vuoto = non noto. Le voci sono codici ("1", "2"…); i nomi sono in
+    # ``SubtitleProject.speaker_names``.
+    speakers: Tuple[str, ...] = ()
 
     @property
     def unedited(self) -> bool:
@@ -46,6 +66,8 @@ class Subtitle:
             d["asr_text"] = self.asr_text
         if self.uncertain:
             d["uncertain"] = list(self.uncertain)
+        if self.speakers:
+            d["speakers"] = list(self.speakers)
         return d
 
     @classmethod
@@ -71,7 +93,8 @@ class Subtitle:
         uncertain = (tuple(str(w) for w in raw_unc if isinstance(w, str))
                      if isinstance(raw_unc, (list, tuple)) else ())
         return cls(start=start, end=end, text=text, confidence=confidence,
-                   asr_text=asr_text, uncertain=uncertain)
+                   asr_text=asr_text, uncertain=uncertain,
+                   speakers=parse_speakers(d.get("speakers")))
 
 
 @dataclass
@@ -80,6 +103,8 @@ class SubtitleProject:
     source_path: str = ""
     subtitles: List[Subtitle] = field(default_factory=list)
     modified: bool = False
+    # Nomi dati dall'utente alle voci: {"1": "Nico", "2": "Ema"}
+    speaker_names: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         # source_path è sempre una stringa (mai None)
@@ -90,6 +115,16 @@ class SubtitleProject:
         self.source_path = ""
         self.subtitles = []
         self.modified = False
+        self.speaker_names = {}
+
+    def speaker_label(self, code: str) -> str:
+        """Nome della voce ``code`` ("Persona 1" se non ne ha uno)."""
+        return self.speaker_names.get(code) or f"Persona {code}"
+
+    def speakers_used(self) -> List[str]:
+        """Voci presenti nei sottotitoli, in ordine di codice."""
+        found = {c for s in self.subtitles for c in s.speakers}
+        return sorted(found, key=lambda c: (len(c), c))
 
     def load_from_segments(self, segments: list, source_path: str):
         """Carica i sottotitoli dai segmenti prodotti da engine.transcribe()."""

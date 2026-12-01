@@ -65,6 +65,7 @@ ICON_FILE       = ASSETS_DIR / "app.icns"
 RUNTIME_HOOK    = APP_DIR / "pyi_rth_threads.py"
 ENTITLEMENTS    = HERE / "entitlements.plist"            # hardened runtime
 MODEL_SRC_DIR   = REPO_ROOT / "_build_model"             # modello scaricato (ignorato da git)
+SPEAKERS_DIR    = REPO_ROOT / "_build_speakers"          # modelli delle voci (ignorato da git)
 BUNDLED_FFMPEG  = HERE / "intel" / "bin" / "ffmpeg"                # ffmpeg statico x86_64 (build Intel)
 DIST_DIR        = REPO_ROOT / "dist"
 BUILD_DIR       = REPO_ROOT / "build"
@@ -95,6 +96,12 @@ def find_ffmpeg() -> str | None:
         if candidate and Path(candidate).exists():
             return candidate
     return None
+
+
+def speaker_models() -> Path:
+    """Cartella dei modelli delle voci; li scarica se mancano (tools/scarica_modelli_voci.py)."""
+    run([sys.executable, str(REPO_ROOT / "tools" / "scarica_modelli_voci.py")])
+    return SPEAKERS_DIR
 
 
 def find_model() -> Path | None:
@@ -197,6 +204,10 @@ def build(sign_id: str | None = None, with_model: bool = False):
         "--exclude-module", "PySide6.QtPdf",
         "--collect-all", "onnxruntime",
         "--collect-all", "ctranslate2",
+        # Chi parla: sherpa-onnx porta la sua libonnxruntime.dylib (nome diverso da quella
+        # di onnxruntime, @rpath dentro sherpa_onnx/lib) e i modelli in speaker_models/
+        "--collect-all", "sherpa_onnx",
+        "--add-data", f"{speaker_models()}{os.pathsep}speaker_models",
         "--collect-data", "faster_whisper",
         "--collect-data", "tokenizers",
         "--hidden-import", "soundfile",
