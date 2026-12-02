@@ -30,7 +30,9 @@ MODEL: Dict[str, Union[str, int, float]] = {
     "file": "gemma-4-E4B-it-Q4_0.gguf",
     "bytes": 4_590_000_000,
     "license": "Apache 2.0",
-    "secs_per_cue": 1.7,        # misurato su un M1 8 GB (fase 0 e Task 1)
+    # s per sottotitolo su un M1 8 GB, codice delle fasi 1–5 (2 dicembre, a macchina
+    # libera); poi conta la velocità misurata sul computer (SPEED_SETTINGS_KEY)
+    "secs_per_cue": 3.0,
 }
 
 # Margine sullo spazio libero oltre la dimensione del file

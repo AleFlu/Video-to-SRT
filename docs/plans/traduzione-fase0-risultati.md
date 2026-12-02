@@ -298,3 +298,26 @@ Il resto (blocchi da 25, contesto delle ultime 10 righe tradotte, `[max N]`) è 
   vanno da −15 % a +34 %: durante la misura giravano anche le suite di test, quindi i
   tempi sono rumorosi. Il rilevamento su 30 s di audio costa una passata di Whisper in più
   per file.
+
+### Velocità del codice nuovo (Task 1)
+
+Stesse 10 clip FLEURS inglesi, film, blocchi da 25, prompt "via di mezzo", Gemma 4 E4B
+Q4_0, M1 8 GB:
+
+| Misura | Tempo | Sottotitoli/s | Richieste di accorciamento | Righe troppo lunghe | chrF |
+|---|---|---|---|---|---|
+| fase 0, mattina del 2 dicembre | 436 s | 0,57 | 91 | 14 | 48,98 |
+| fase 0, rilanciata a macchina libera | 813 s | 0,30 | 90 | 15 | — |
+| codice nuovo, a macchina libera | 734 s | 0,34 | 12 | 19 | 51,59 |
+
+- Nelle stesse condizioni il codice nuovo è circa il **10 % più veloce** del vecchio:
+  accorciare a blocchi riduce le richieste da 90 a 12.
+- Lo 0,57 della mattina non si ripete oggi nemmeno col codice vecchio: dipendeva dallo
+  stato del Mac (memoria libera, GPU), non dal codice.
+- La velocità di partenza della stima nella Home passa a **3,0 s per sottotitolo**
+  (`MODEL["secs_per_cue"]`), il valore prudente di oggi; dopo la prima traduzione conta
+  quella misurata sul computer.
+- Un film di 2 ore (~1.500 sottotitoli) richiede quindi 45–75 minuti di traduzione,
+  secondo lo stato del Mac.
+- chrF più alto della fase 0 (51,59 contro 48,98): stesso prompt, ma ora i dialoghi si
+  traducono riga per riga e la condensazione a blocchi tocca solo le righe oltre il 10 %.
