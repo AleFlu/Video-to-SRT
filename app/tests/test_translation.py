@@ -189,3 +189,17 @@ def test_dialogue_goes_as_two_items_and_comes_back_as_dialogue():
                               source_lang="en", target_lang="it")
     assert "1. [max 42] Hi." in seen[0] and "2. [max 42] Hey." in seen[0]
     assert lines == ["- Ciao.\n- Ehi."]
+
+
+def test_on_lines_reports_whole_cues_after_each_block():
+    seen = []
+
+    def reply(prompt):
+        n = prompt.count("[max")
+        return "\n".join(f"{i}. t{i}" for i in range(1, n + 1))
+
+    texts = ["a", "- b\n- c", "d"]
+    translate_cues(texts, [40, 40, 40], reply, source_lang="en", target_lang="it",
+                   block_size=2, on_lines=lambda first, lines: seen.append((first, lines)))
+    # il dialogo è a cavallo dei blocchi: arriva intero con il secondo
+    assert seen == [(0, ["t1"]), (1, ["- t2\n- t1", "t2"])]

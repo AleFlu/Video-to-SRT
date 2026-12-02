@@ -191,24 +191,31 @@ def _expand(texts: Sequence[str], budgets: Sequence[int]
     return items, limits, owner
 
 
-def _collapse(texts: Sequence[str], lines: Sequence[str], owner: Sequence[int]) -> List[str]:
-    """Le voci tradotte rimesse insieme per sottotitolo: i dialoghi con trattino e a capo."""
-    out: List[str] = []
-    for i, text in enumerate(texts):
-        parts = [line for line, o in zip(lines, owner) if o == i]
-        out.append(dialogue_text(parts) if is_dialogue(text) else (parts[0] if parts else ""))
-    return out
+def _collapse(texts: Sequence[str], lines: Sequence[str], owner: Sequence[int],
+              lo: int = 0, hi: Optional[int] = None) -> List[str]:
+    """Le voci tradotte rimesse insieme per sottotitolo (``texts[lo:hi]``): i dialoghi
+    con trattino e a capo."""
+    hi = len(texts) if hi is None else hi
+    parts: Dict[int, List[str]] = {i: [] for i in range(lo, hi)}
+    for line, o in zip(lines, owner):
+        if lo <= o < hi:
+            parts[o].append(line)
+    return [dialogue_text(parts[i]) if is_dialogue(texts[i])
+            else (parts[i][0] if parts[i] else "") for i in range(lo, hi)]
 
 
 def translate_cues(texts: Sequence[str], budgets: Sequence[int],
                    complete: Callable[[str], str], *, source_lang: str, target_lang: str,
                    block_size: int = 25, glossary: Sequence[str] = (),
                    on_block: Optional[Callable[[int, int], None]] = None,
+                   on_lines: Optional[Callable[[int, List[str]], None]] = None,
                    ) -> Tuple[List[str], TranslationStats]:
     """Traduce ``texts`` a blocchi di ``block_size`` voci: una riga tradotta per
     sottotitolo, nello stesso ordine. Le righe oltre il limite di più del 10 % si
-    accorciano con una sola richiesta per blocco. ``on_block(fatti, totale)`` dopo ogni
-    blocco completato, in sottotitoli."""
+    accorciano con una sola richiesta per blocco. Dopo ogni blocco ``on_block(fatti,
+    totale)``, in sottotitoli, e ``on_lines(primo, righe)`` con i sottotitoli completati
+    da quel blocco (per salvarli subito); un dialogo a cavallo di due blocchi arriva con
+    il secondo."""
     items, limits, owner = _expand(texts, budgets)
     total = len(items)
     out: List[str] = []
@@ -248,11 +255,15 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
             stats.blocks_ok_first += 1
         out.extend(condense(lo, list(lines)))
 
+    reported = 0
     for lo in range(0, total, max(1, block_size)):
         hi = min(total, lo + max(1, block_size))
         stats.blocks += 1
         run(lo, hi, True)
+        done = owner[len(out)] if len(out) < total else len(texts)
+        if on_lines and done > reported:
+            on_lines(reported, _collapse(texts, out, owner, reported, done))
+        reported = max(reported, done)
         if on_block:
-            done = owner[len(out) - 1] + 1 if out else 0
-            on_block(done if len(out) < total else len(texts), len(texts))
+            on_block(done, len(texts))
     return _collapse(texts, out, owner), stats
