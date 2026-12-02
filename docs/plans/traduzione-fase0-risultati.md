@@ -250,11 +250,26 @@ fa i calcoli di un modello da 4B ma ha più parametri; serve per i Mac da 8 GB.
   - 6 righe rimaste troppo lunghe.
 
 
-**Prompt di mezzo** (richiesto dall'utente). Al posto della regola sulle parolacce:
-"Where the original swears, decide by the meaning: if a natural Italian swear word fits
-the sentence, use it; if not, use a strong but non-vulgar expression with the same meaning.
-Never add swear words the original does not have, and never censor words with asterisks."
-Il prompt per accorciare chiede di tenere significato e tono, senza nominare le parolacce.
+**Prompt di mezzo** (richiesto dall'utente, scelto). È il prompt di `build_prompt` con tre
+regole in più, inserite prima di "- Output only the numbered lines.":
+
+```text
+- Translate the meaning, not word for word: render idioms, slang and figures of speech with the natural expression an Italian speaker would use.
+- Keep the tone of each line. Where the original swears, decide by the meaning: if a natural Italian swear word fits the sentence, use it; if not, use a strong but non-vulgar expression with the same meaning. Never add swear words the original does not have, and never censor words with asterisks.
+- Characters who know each other use informal 'tu'.
+```
+
+Il prompt per accorciare diventa:
+
+```text
+Shorten this Italian subtitle to at most {budget} characters, keeping the meaning and the tone of the original.
+Original: {testo originale su una riga}
+Subtitle: {traduzione su una riga}
+Output only the shortened subtitle.
+```
+
+Il resto (blocchi da 25, contesto delle ultime 10 righe tradotte, `[max N]`) è quello di
+`core/translation.py` com'era al commit ec84bfb, quello delle misure.
 - **Parolacce:** a metà strada ("Porca miseria", "roba", "Voglio dire, sai, cazzo").
   "Don't fucking Jimmy me" diventa "Non farmi cazzate": la migliore delle tre versioni.
 - **Corretti:** "Cadavere in casa"; "Mi rovinerai la vita"; niente asterischi.
