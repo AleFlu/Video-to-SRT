@@ -428,6 +428,7 @@ class ProgressWidget(QWidget):
         self._source_path: str = ""
         self._language = ""           # lingua del video detta dal motore
         self._translating = False     # il worker in corso è quello della traduzione
+        self._tr_frac = 0.0           # avanzamento della traduzione (0..1)
         self._tr_info: Optional[tuple] = None   # (inizio, sottotitoli, velocità valida)
         self._last_model_path: Optional[Path] = None
         self._phase_idx = -1          # fase corrente (-1 = non iniziata, 5 = tutte fatte)
@@ -538,6 +539,16 @@ class ProgressWidget(QWidget):
         self._stop_kbd.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         btn_lay.addWidget(self._stop_kbd)
         btn_row.addWidget(self.stop_btn)
+        # Dopo un errore: pulsante a sé, sempre "primary". Ricolorare "Interrompi" da
+        # "danger" a "primary" su macOS lasciava un riquadro vuoto (sfondo non ridisegnato)
+        self.home_btn = QPushButton("Torna alla Home")
+        self.home_btn.setObjectName("primary")
+        self.home_btn.setFixedHeight(36)
+        self.home_btn.setMinimumWidth(190)
+        self.home_btn.setToolTip("Torna alla schermata iniziale")
+        self.home_btn.clicked.connect(self.transcription_cancelled.emit)
+        self.home_btn.setVisible(False)
+        btn_row.addWidget(self.home_btn)
         btn_row.addStretch(1)
         root.addLayout(btn_row)
 
@@ -705,16 +716,9 @@ class ProgressWidget(QWidget):
         self._t_start = time.monotonic()
         self._tick()
         self._eta_timer.start()
-        self._stop_kbd.setVisible(True)
+        self._show_stop_button()
         self.stop_btn.setEnabled(True)
-        self.stop_btn.setText("Interrompi")
-        self._stop_icon.set_icon("stop", "err")
         self.stop_btn.setToolTip("Interrompi la trascrizione  (Esc)")
-        if self.stop_btn.objectName() != "danger":
-            # dopo un errore il bottone era diventato "primary" (torna alla home)
-            self.stop_btn.setObjectName("danger")
-            self.stop_btn.style().unpolish(self.stop_btn)
-            self.stop_btn.style().polish(self.stop_btn)
 
         # Avvia worker
         params = {"input_path": source_path, **settings}
@@ -840,7 +844,9 @@ class ProgressWidget(QWidget):
         now = time.monotonic()
         if self._t_start is not None:
             self.elapsed_lbl.setText(elapsed_text(now - self._t_start))
-        self._show_progress(self._smooth.shown(now))
+        # durante la traduzione la percentuale è quella dei blocchi tradotti, non quella
+        # (ferma) della trascrizione
+        self._show_progress(self._tr_frac if self._translating else self._smooth.shown(now))
         self._show_eta(now)
 
     def _stop_clock(self, prefix: Optional[str] = None):
@@ -884,13 +890,8 @@ class ProgressWidget(QWidget):
         self._stop_clock()
         self._reset_eta()
         self._append_log(f"ERRORE: {err}")
-        self._stop_kbd.setVisible(False)
-        self.stop_btn.setText("Torna alla Home")
-        self._stop_icon.set_icon(None)
-        self.stop_btn.setToolTip("Torna alla schermata iniziale")
-        self.stop_btn.setObjectName("primary")
-        self.stop_btn.style().unpolish(self.stop_btn)
-        self.stop_btn.style().polish(self.stop_btn)
+        self.stop_btn.setVisible(False)
+        self.home_btn.setVisible(True)
         self.transcription_failed.emit(err)
 
     def _on_cancelled(self):
@@ -943,9 +944,12 @@ class ProgressWidget(QWidget):
             self._worker.request_cancel()
             self.stop_btn.setEnabled(False)
             self._set_note("Annullamento in corso…")
-        else:
-            # Bottone riconvertito in "torna home" dopo errore
-            self.transcription_cancelled.emit()
+
+    def _show_stop_button(self) -> None:
+        """"Interrompi" al posto di "Torna alla Home" (nuova trascrizione o traduzione)."""
+        self.home_btn.setVisible(False)
+        self.stop_btn.setVisible(True)
+        self._stop_kbd.setVisible(True)
 
     # ---- Traduzione ----
 
@@ -972,6 +976,7 @@ class ProgressWidget(QWidget):
         if self._thread is not None:
             return
         self._translating = True
+        self._tr_frac = 0.0
         name = translation_phase_name(target_lang)
         row = _PhaseRow(name)
         self._phases_layout.addWidget(row)
@@ -988,7 +993,7 @@ class ProgressWidget(QWidget):
         self._t_start = time.monotonic()
         self._tick()
         self._eta_timer.start()
-        self._stop_kbd.setVisible(True)
+        self._show_stop_button()
         self.stop_btn.setEnabled(True)
         self.stop_btn.setToolTip("Interrompi la traduzione  (Esc)")
         self._tr_info = (time.monotonic(), len(subs), model_path is not None)
@@ -1020,7 +1025,8 @@ class ProgressWidget(QWidget):
         self._phase_rows[-1].set_detail(msg)
 
     def _on_tr_progress(self, frac: float):
-        self._show_progress(max(0.0, min(1.0, float(frac))))
+        self._tr_frac = max(0.0, min(1.0, float(frac)))
+        self._show_progress(self._tr_frac)
 
     def _on_tr_text(self, text: str):
         self._append_log(text, "text")

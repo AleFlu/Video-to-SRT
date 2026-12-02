@@ -475,7 +475,7 @@ class ProjectWidget(QWidget):
             self._finish_editor_translation(subs)
             return
         segments, source_path = self._translation_source
-        self._show_transcribed([s.to_dict() for s in subs], source_path)
+        self._show_transcribed([s.to_dict() for s in subs], source_path, translated=True)
         self._set_translation_fields()
         self._refresh_project_info()
         self._write_autosave_now()
@@ -577,7 +577,8 @@ class ProjectWidget(QWidget):
             logger.warning("Scrittura autosave fallita: %s", self.autosave_path(),
                            exc_info=True)
 
-    def _show_transcribed(self, segments: list, source_path: str) -> None:
+    def _show_transcribed(self, segments: list, source_path: str,
+                          translated: bool = False) -> None:
         """Risultato, editor e stato a fine lavoro (trascrizione, o traduzione)."""
         self._segments_raw = segments
         self._source_path  = source_path
@@ -593,7 +594,7 @@ class ProjectWidget(QWidget):
         self._set_title(Path(source_path).stem)
 
         self._add_to_recent(source_path)
-        self.result.show_result(segments, source_path)
+        self.result.show_result(segments, source_path, translated=translated)
         self.result.set_modified_badge(False)
         self._go_result()
         self._unlock_tabs()

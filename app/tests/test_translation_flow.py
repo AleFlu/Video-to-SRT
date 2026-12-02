@@ -65,7 +65,9 @@ class _FakeTranslation(QObject):
 
     def run(self):
         how = self.plan.get("how", "ok")
-        if how == "wait":                       # gira finché non lo si ferma
+        if how in ("wait", "half"):             # gira finché non lo si ferma
+            if how == "half":
+                self.progress.emit(0.5)
             self._stop.wait(5)
             how = "cancel"
         if how == "cancel":
@@ -306,3 +308,73 @@ def test_translation_after_transcription_is_running_and_can_be_stopped(project, 
     fakes.run_all(project)
     assert not project.progress.is_running()
     assert [s.text for s in project.project.subtitles] == ["Hi."]
+
+
+def test_translation_percentage_survives_the_clock_tick(fakes):
+    # Prova nell'app compilata: la percentuale restava a 0% per tutta la traduzione,
+    # perché il timer da 1 s rimetteva quella (ferma) della trascrizione
+    from ui.progress_widget import ProgressWidget
+    progress = ProgressWidget()
+    fakes.translation.plan = {"how": "half"}
+    progress.start_translation([Subtitle(0, 1, "Hi.")], model_path=Path("m.gguf"),
+                               subtitle_format="film", source_lang="en", target_lang="it")
+    try:
+        deadline = time.monotonic() + 3
+        while progress.progress.value() != 500 and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        assert progress.progress.value() == 500
+        progress._tick()                               # il secondo che passa
+        assert progress.progress.value() == 500
+    finally:
+        progress.request_stop()
+        fakes.run_all(SimpleNamespace(progress=progress))
+
+
+class _FailingTranscription(_FakeTranscription):
+    def run(self):
+        self.failed.emit("Operation not permitted")
+
+
+def test_failed_transcription_shows_a_home_button(fakes, monkeypatch):
+    # Prova nell'app compilata: dopo un errore "Interrompi" ricolorato in "Torna alla Home"
+    # appariva come un riquadro vuoto; ora è un pulsante a sé, sempre nello stile principale
+    import ui.progress_widget as prw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _FailingTranscription)
+    progress = prw.ProgressWidget()
+    progress.show()
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    progress.start(str(clip), {})
+    fakes.run_all(SimpleNamespace(progress=progress))
+    assert progress.home_btn.isVisible() and progress.home_btn.text() == "Torna alla Home"
+    assert progress.home_btn.objectName() == "primary"
+    assert not progress.stop_btn.isVisible()
+    assert progress.stop_btn.objectName() == "danger"           # mai ricolorato
+    back = []
+    progress.transcription_cancelled.connect(lambda: back.append(True))
+    progress.home_btn.click()
+    assert back == [True]
+    monkeypatch.setattr(prw, "TranscriptionWorker", _FakeTranscription)
+    fakes.transcription(SEG, "en")
+    progress.start(str(clip), {})                              # nuova trascrizione
+    assert progress.stop_btn.isVisible() and not progress.home_btn.isVisible()
+    fakes.run_all(SimpleNamespace(progress=progress))
+
+
+def test_result_screen_says_translation_when_translated(project, fakes):
+    # Prova nell'app compilata: dopo la traduzione la schermata finale diceva
+    # "Trascrizione completata" e "Trascrizione originale, sola lettura"
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert project.result.title_lbl.text() == "Traduzione completata"
+    assert project.result._prev_note.text() == "Traduzione, sola lettura"
+
+
+def test_result_screen_says_transcription_when_not_translated(project, fakes):
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao."}], "it")
+    _start(project, fakes.tmp, "auto", "it")
+    fakes.run_all(project)
+    assert project.result.title_lbl.text() == "Trascrizione completata"
+    assert project.result._prev_note.text() == "Trascrizione originale, sola lettura"

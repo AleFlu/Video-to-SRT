@@ -366,13 +366,17 @@ class ResultWidget(QWidget):
 
     # ── API pubblica ───────────────────────────────────────────────────────────
 
-    def show_result(self, segments: list, source_path: str):
+    def show_result(self, segments: list, source_path: str, translated: bool = False):
+        """``translated``: i sottotitoli sono la traduzione, non la trascrizione."""
         self._segments = segments
         self._source_path = source_path
 
         n = len(segments)
         fname = Path(source_path).name if source_path else "—"
-        self.title_lbl.setText("Trascrizione completata")
+        self.title_lbl.setText(
+            "Traduzione completata" if translated else "Trascrizione completata")
+        self._prev_note.setText("Traduzione, sola lettura" if translated
+                                else "Trascrizione originale, sola lettura")
         self.summary_lbl.setText(f"{n} sottotitoli · {fname}")
         self.summary_lbl.set_full_tooltip(source_path)
         self.editor_btn.setEnabled(n > 0)
