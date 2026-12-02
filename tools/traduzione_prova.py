@@ -37,6 +37,8 @@ from typing import Callable, Dict, List, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
+from core.translator import LlamaTranslator, gemma4_turn  # noqa: E402
+
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".mp3", ".wav", ".m4a"}
 CHRF_ORDER = 6
 CHRF_BETA = 2.0
@@ -73,11 +75,6 @@ def chrf(hyps: Sequence[str], refs: Sequence[str]) -> float:
 def gemma_turn(prompt: str) -> str:
     """Il prompt nel formato di conversazione di Gemma 3 (vale anche per TranslateGemma)."""
     return f"<start_of_turn>user\n{prompt}<end_of_turn>\n<start_of_turn>model\n"
-
-
-def gemma4_turn(prompt: str) -> str:
-    """Il prompt nel formato di conversazione di Gemma 4 (ragionamento spento)."""
-    return f"<|turn>user\n{prompt}<turn|>\n<|turn>model\n"
 
 
 def turn_for(model: Path) -> Callable[[str], str]:
@@ -144,7 +141,10 @@ def release_whisper() -> None:
 
 
 def load_model(path: Path) -> Callable[[str], str]:
-    """Funzione ``complete(prompt) -> risposta`` su llama.cpp (GPU dove c'è)."""
+    """Funzione ``complete(prompt) -> risposta`` su llama.cpp (GPU dove c'è). Gemma 4
+    passa dal motore dell'app (``core.translator``); Gemma 3 e TranslateGemma da qui."""
+    if turn_for(path) is gemma4_turn:
+        return LlamaTranslator(path).complete
     from llama_cpp import Llama
 
     llm = Llama(model_path=str(path), n_gpu_layers=-1, n_ctx=4096, verbose=False)

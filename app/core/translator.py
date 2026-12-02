@@ -1,0 +1,78 @@
+"""
+translator.py — Il motore che traduce: una funzione ``complete(prompt) -> risposta``.
+
+``LlamaTranslator`` carica il file .gguf con llama.cpp (Metal sui Mac Apple Silicon, tutti
+gli strati sulla GPU) e lo libera con ``close()``, perché su un Mac da 8 GB non può stare
+in memoria insieme a Whisper. ``FakeTranslator`` risponde con una funzione data, per i test.
+"""
+
+from __future__ import annotations
+
+import gc
+import logging
+from pathlib import Path
+from typing import Any, Callable, Optional, Protocol
+
+logger = logging.getLogger(__name__)
+
+# Contesto e lunghezza della risposta: un blocco di 25 sottotitoli con 10 righe di
+# contesto sta largo in 4096 token
+N_CTX = 4096
+MAX_TOKENS = 1024
+
+
+class Translator(Protocol):
+    """Quello che serve alla traduzione: completare un prompt e liberare il modello."""
+
+    def complete(self, prompt: str) -> str: ...
+
+    def close(self) -> None: ...
+
+
+def gemma4_turn(prompt: str) -> str:
+    """Il prompt nel formato di conversazione di Gemma 4 (ragionamento spento)."""
+    return f"<|turn>user\n{prompt}<turn|>\n<|turn>model\n"
+
+
+class LlamaTranslator:
+    """Gemma 4 su llama.cpp. Il caricamento richiede qualche secondo e circa 4 GB."""
+
+    def __init__(self, path: Path):
+        from llama_cpp import Llama
+
+        logger.info("Carico il modello di traduzione %s", path)
+        self._llm: Optional[Any] = Llama(model_path=str(path), n_gpu_layers=-1,
+                                         n_ctx=N_CTX, verbose=False)
+
+    def complete(self, prompt: str) -> str:
+        if self._llm is None:
+            raise RuntimeError("Modello di traduzione già chiuso")
+        out = self._llm.create_completion(gemma4_turn(prompt), temperature=0,
+                                          max_tokens=MAX_TOKENS)
+        return out["choices"][0]["text"]
+
+    def close(self) -> None:
+        """Libera il modello (memoria della GPU compresa)."""
+        if self._llm is not None:
+            llm = self._llm
+            self._llm = None
+            try:
+                llm.close()
+            except Exception:  # noqa: BLE001 — versioni senza close()
+                pass
+            del llm
+            gc.collect()
+
+
+class FakeTranslator:
+    """Traduttore finto: ``reply(prompt)`` dà la risposta. Per i test."""
+
+    def __init__(self, reply: Callable[[str], str]):
+        self._reply = reply
+        self.closed = False
+
+    def complete(self, prompt: str) -> str:
+        return self._reply(prompt)
+
+    def close(self) -> None:
+        self.closed = True
