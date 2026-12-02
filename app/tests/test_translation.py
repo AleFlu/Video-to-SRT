@@ -67,13 +67,13 @@ def test_single_line_fallback_strips_numbers_and_limits(reply, expected):
 
 
 @pytest.mark.parametrize("reply", [
-    "Here is the shortened subtitle:\nbreve",
-    "Subtitle: breve",
-    "\"breve\"",
+    "Here is the shortened subtitle:\n1. breve",
+    "1. Subtitle: breve",
+    "1. \"breve\"",
 ])
 def test_condense_skips_preamble_label_and_quotes(reply):
     def complete(prompt):
-        return "1. " + "x" * 30 if "[max " in prompt else reply
+        return "1. " + "x" * 30 if prompt.startswith("Translate") else reply
 
     lines, stats = translate_cues(["hi"], [20], complete, source_lang="en",
                                   target_lang="it")
@@ -105,9 +105,9 @@ def test_single_line_fallback_takes_whole_reply():
 
 def test_too_long_line_is_condensed_once_then_kept():
     def complete(prompt):
-        if "[max " in prompt:
+        if prompt.startswith("Translate"):
             return "1. " + "x" * 30
-        return "y" * 25                                  # condensata, ancora troppo lunga
+        return "1. " + "y" * 25                          # condensata, ancora troppo lunga
 
     lines, stats = translate_cues(["hi"], [20], complete, source_lang="en",
                                   target_lang="it")
@@ -116,7 +116,7 @@ def test_too_long_line_is_condensed_once_then_kept():
 
 def test_condensed_line_replaces_only_if_shorter():
     def complete(prompt):
-        return "1. " + "x" * 30 if "[max " in prompt else "\nbreve\n"
+        return "1. " + "x" * 30 if prompt.startswith("Translate") else "\n1. breve\n"
 
     lines, stats = translate_cues(["hi"], [20], complete, source_lang="en",
                                   target_lang="it")
@@ -137,3 +137,55 @@ def test_context_is_last_ten_translated_lines():
                    on_block=lambda done, total: blocks.append((done, total)))
     assert "t1_6" in seen[1] and "t1_5\n" not in seen[1]   # solo le ultime 10 del blocco 1
     assert blocks == [(15, 30), (30, 30)]
+
+
+def test_prompt_has_middle_way_rules():
+    p = build_prompt(["Hi."], [40], "en", "it")
+    assert "never censor words with asterisks" in p
+    assert "Characters who know each other use informal 'tu'." in p
+    assert p.index("informal 'tu'") < p.index("- Output only the numbered lines.")
+
+
+def test_long_lines_are_condensed_in_one_numbered_request():
+    calls = []
+
+    def complete(prompt):
+        calls.append(prompt)
+        if prompt.startswith("Translate"):
+            return "1. " + "x" * 30 + "\n2. corto\n3. " + "y" * 30
+        return "1. xx\n2. yy"                      # due righe, nell'ordine chiesto
+
+    lines, stats = translate_cues(["a", "b", "c"], [20, 20, 20], complete,
+                                  source_lang="en", target_lang="it")
+    assert lines == ["xx", "corto", "yy"] and stats.condense_requests == 1
+    assert len(calls) == 2
+
+
+def test_condense_with_wrong_count_keeps_long_lines():
+    def complete(prompt):
+        if prompt.startswith("Translate"):
+            return "1. " + "x" * 30 + "\n2. " + "y" * 30
+        return "1. xx"                              # ne manca una: si tengono le lunghe
+
+    lines, stats = translate_cues(["a", "b"], [20, 20], complete,
+                                  source_lang="en", target_lang="it")
+    assert lines == ["x" * 30, "y" * 30] and stats.over_budget == 2
+
+
+def test_line_within_tolerance_is_not_condensed():
+    lines, stats = translate_cues(["a"], [20], lambda p: "1. " + "x" * 22,
+                                  source_lang="en", target_lang="it")
+    assert lines == ["x" * 22] and stats.condense_requests == 0   # 22 ≤ 20 × 1,10
+
+
+def test_dialogue_goes_as_two_items_and_comes_back_as_dialogue():
+    seen = []
+
+    def complete(prompt):
+        seen.append(prompt)
+        return "1. - Ciao.\n2. - Ehi."
+
+    lines, _ = translate_cues(["- Hi.\n- Hey."], [84], complete,
+                              source_lang="en", target_lang="it")
+    assert "1. [max 42] Hi." in seen[0] and "2. [max 42] Hey." in seen[0]
+    assert lines == ["- Ciao.\n- Ehi."]

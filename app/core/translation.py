@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from core.subtitle_layout import dialogue_text, is_dialogue
 from core.transcription_config import ReadabilityLimits
 
 LANGUAGE_NAMES: Dict[str, str] = {
@@ -31,6 +32,22 @@ LANGUAGE_NAMES: Dict[str, str] = {
 
 # Righe già tradotte passate come contesto a ogni blocco
 CONTEXT_LINES = 10
+
+# Si accorciano solo le righe oltre il limite di più del 10 % (fase 0: circa il 40 % delle
+# righe chiedeva una condensazione, gran parte per pochi caratteri)
+CONDENSE_TOLERANCE = 1.10
+
+# Regole "via di mezzo" scelte dall'utente dopo la prova a orecchio (fase 0): senso dei
+# modi di dire, parolacce solo dove l'originale le ha e suonano naturali, "tu" tra amici
+STYLE_RULES: Tuple[str, ...] = (
+    "- Translate the meaning, not word for word: render idioms, slang and figures of speech "
+    "with the natural expression an Italian speaker would use.",
+    "- Keep the tone of each line. Where the original swears, decide by the meaning: if a "
+    "natural Italian swear word fits the sentence, use it; if not, use a strong but "
+    "non-vulgar expression with the same meaning. Never add swear words the original does "
+    "not have, and never censor words with asterisks.",
+    "- Characters who know each other use informal 'tu'.",
+)
 
 _NUMBERED = re.compile(r"^\s*(\d+)[.)]\s*(?:\[max \d+\]\s*)?(.*?)\s*$")
 _LEADING_NUMBER = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:\[max \d+\]\s*)?")
@@ -43,7 +60,7 @@ class TranslationStats:
     blocks: int = 0               # blocchi richiesti (prima di eventuali dimezzamenti)
     blocks_ok_first: int = 0      # blocchi con il numero di righe giusto al primo colpo
     splits: int = 0               # dimezzamenti per numero di righe sbagliato
-    condense_requests: int = 0    # righe richieste di nuovo, più corte
+    condense_requests: int = 0    # richieste di accorciare (una per blocco)
     over_budget: int = 0          # righe rimaste più lunghe del limite
 
 
@@ -76,6 +93,7 @@ def build_prompt(lines: Sequence[str], budgets: Sequence[int], source_lang: str,
         "- Keep each line within the character limit shown in brackets; condense like a "
         "professional subtitler when needed.",
     ]
+    rules.extend(STYLE_RULES)
     if glossary:
         rules.append(f"- Keep these terms unchanged: {', '.join(glossary)}")
     rules.append("- Output only the numbered lines.")
@@ -89,15 +107,18 @@ def build_prompt(lines: Sequence[str], budgets: Sequence[int], source_lang: str,
     return "\n".join(parts)
 
 
-def build_condense_prompt(source: str, translation: str, budget: int, target_lang: str) -> str:
-    """Prompt per accorciare una riga tradotta che supera il suo limite."""
-    return "\n".join([
-        f"Shorten this {_name(target_lang)} subtitle to at most {budget} characters, "
-        "keeping the meaning of the original.",
-        f"Original: {_flat(source)}",
-        f"Subtitle: {_flat(translation)}",
-        "Output only the shortened subtitle.",
-    ])
+def build_condense_block_prompt(sources: Sequence[str], translations: Sequence[str],
+                                budgets: Sequence[int], target_lang: str) -> str:
+    """Prompt per accorciare in una sola richiesta le righe tradotte di un blocco che
+    superano il loro limite, ognuna con il suo originale."""
+    n = len(translations)
+    parts = [f"Shorten these {n} {_name(target_lang)} subtitles, each to the character limit "
+             "in brackets, keeping the meaning and the tone of the original."]
+    for i, (src, tr, b) in enumerate(zip(sources, translations, budgets), 1):
+        parts.append(f"{i}. [max {b}] {_flat(tr)}")
+        parts.append(f"   Original: {_flat(src)}")
+    parts.append(f"Return exactly {n} numbered lines. Output only the numbered lines.")
+    return "\n".join(parts)
 
 
 def _entries(reply: str) -> List[Tuple[int, str]]:
@@ -143,17 +164,40 @@ def _single_line(reply: str) -> str:
     return _LEADING_NUMBER.sub("", _flat(reply))
 
 
-def _condensed(reply: str) -> str:
-    """Il sottotitolo accorciato dalla risposta: la prima riga che non è un preambolo
-    (finisce con ":"), senza l'etichetta "Subtitle:" e senza virgolette intorno."""
-    for line in reply.splitlines():
-        line = line.strip()
-        if not line or line.endswith(":"):
-            continue
-        line = _LABEL.sub("", line).strip().strip("\"'“”«»").strip()
-        if line:
-            return line
-    return ""
+def _clean(line: str) -> str:
+    """Una riga accorciata senza l'etichetta "Subtitle:" e senza virgolette intorno."""
+    return _LABEL.sub("", line).strip().strip("\"'“”«»").strip()
+
+
+def _expand(texts: Sequence[str], budgets: Sequence[int]
+            ) -> Tuple[List[str], List[int], List[int]]:
+    """Le voci da tradurre: un sottotitolo è una voce, un dialogo ("- a\\n- b") una voce
+    per battuta, ognuna con metà del limite. Restituisce voci, limiti e, per ogni voce,
+    l'indice del sottotitolo a cui appartiene."""
+    items: List[str] = []
+    limits: List[int] = []
+    owner: List[int] = []
+    for i, (text, budget) in enumerate(zip(texts, budgets)):
+        if is_dialogue(text):
+            lines = [ln.strip().lstrip("-–").strip() for ln in text.split("\n") if ln.strip()]
+            for line in lines:
+                items.append(line)
+                limits.append(max(1, budget // len(lines)))
+                owner.append(i)
+        else:
+            items.append(text)
+            limits.append(budget)
+            owner.append(i)
+    return items, limits, owner
+
+
+def _collapse(texts: Sequence[str], lines: Sequence[str], owner: Sequence[int]) -> List[str]:
+    """Le voci tradotte rimesse insieme per sottotitolo: i dialoghi con trattino e a capo."""
+    out: List[str] = []
+    for i, text in enumerate(texts):
+        parts = [line for line, o in zip(lines, owner) if o == i]
+        out.append(dialogue_text(parts) if is_dialogue(text) else (parts[0] if parts else ""))
+    return out
 
 
 def translate_cues(texts: Sequence[str], budgets: Sequence[int],
@@ -161,26 +205,34 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
                    block_size: int = 25, glossary: Sequence[str] = (),
                    on_block: Optional[Callable[[int, int], None]] = None,
                    ) -> Tuple[List[str], TranslationStats]:
-    """Traduce ``texts`` a blocchi di ``block_size``: una riga tradotta per sottotitolo,
-    nello stesso ordine. ``on_block(fatti, totale)`` dopo ogni blocco completato."""
-    total = len(texts)
+    """Traduce ``texts`` a blocchi di ``block_size`` voci: una riga tradotta per
+    sottotitolo, nello stesso ordine. Le righe oltre il limite di più del 10 % si
+    accorciano con una sola richiesta per blocco. ``on_block(fatti, totale)`` dopo ogni
+    blocco completato, in sottotitoli."""
+    items, limits, owner = _expand(texts, budgets)
+    total = len(items)
     out: List[str] = []
     stats = TranslationStats()
 
-    def condense(i: int, line: str) -> str:
-        if len(line) <= budgets[i]:
-            return line
-        stats.condense_requests += 1
-        shorter = _condensed(complete(
-            build_condense_prompt(texts[i], line, budgets[i], target_lang)))
-        if shorter and len(shorter) < len(line):
-            line = shorter
-        if len(line) > budgets[i]:
-            stats.over_budget += 1
-        return line
+    def condense(lo: int, lines: List[str]) -> List[str]:
+        long = [k for k, line in enumerate(lines)
+                if len(line) > limits[lo + k] * CONDENSE_TOLERANCE]
+        if long:
+            stats.condense_requests += 1
+            reply = complete(build_condense_block_prompt(
+                [items[lo + k] for k in long], [lines[k] for k in long],
+                [limits[lo + k] for k in long], target_lang))
+            shorter = parse_numbered(reply, len(long))
+            for pos, k in enumerate(long):
+                candidate = _clean(shorter[pos]) if shorter else ""
+                if candidate and len(candidate) < len(lines[k]):
+                    lines[k] = candidate
+        stats.over_budget += sum(1 for k, line in enumerate(lines)
+                                 if len(line) > limits[lo + k] * CONDENSE_TOLERANCE)
+        return lines
 
     def run(lo: int, hi: int, first: bool) -> None:
-        prompt = build_prompt(texts[lo:hi], budgets[lo:hi], source_lang, target_lang,
+        prompt = build_prompt(items[lo:hi], limits[lo:hi], source_lang, target_lang,
                               context=out[-CONTEXT_LINES:], glossary=glossary)
         reply = complete(prompt)
         lines = parse_numbered(reply, hi - lo)
@@ -194,12 +246,13 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
             lines = [_single_line(reply)]
         elif first:
             stats.blocks_ok_first += 1
-        out.extend(condense(lo + k, line) for k, line in enumerate(lines))
+        out.extend(condense(lo, list(lines)))
 
     for lo in range(0, total, max(1, block_size)):
         hi = min(total, lo + max(1, block_size))
         stats.blocks += 1
         run(lo, hi, True)
         if on_block:
-            on_block(len(out), total)
-    return out, stats
+            done = owner[len(out) - 1] + 1 if out else 0
+            on_block(done if len(out) < total else len(texts), len(texts))
+    return _collapse(texts, out, owner), stats
