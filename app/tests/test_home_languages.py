@@ -151,3 +151,26 @@ def test_more_settings_background_matches_the_panel(monkeypatch, tmp_path):
         app.setStyleSheet(old_ss)
         app.setPalette(old_pal)
         theme.set_theme(old_theme)
+
+
+def test_drop_zone_click_lets_you_pick_an_srt(home, monkeypatch, tmp_path):
+    """Col clic sulla zona di rilascio l'SRT si sceglie e si apre nell'editor, come quando
+    lo si trascina: prima il filtro mostrava solo video e audio e l'SRT restava grigio."""
+    from PySide6.QtWidgets import QFileDialog
+    srt = tmp_path / "scena.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi.\n", encoding="utf-8")
+    filters = []
+
+    def fake_open(parent, title, directory, flt, *a, **k):
+        filters.append(flt)
+        return str(srt), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(fake_open))
+    opened, selected, errors = [], [], []
+    home.drop.open_requested.connect(opened.append)
+    home.drop.file_selected.connect(selected.append)
+    home.drop.file_error.connect(errors.append)
+    home.drop._open_dialog()
+    first = filters[0].split(";;")[0]
+    assert "*.srt" in first and "*.mp4" in first      # il filtro proposto li mostra entrambi
+    assert opened == [str(srt)] and selected == [] and errors == []

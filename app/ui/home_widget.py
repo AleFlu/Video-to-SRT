@@ -74,7 +74,11 @@ _COL_NAME, _COL_DIR, _COL_SIZE = 12, 15, 110   # proporzioni colonne dei Recenti
 
 # Filtro del dialog: le estensioni accettate vengono da core.constants
 _MEDIA_GLOB = " ".join(f"*{e}" for e in sorted(SUPPORTED_MEDIA_EXTS))
-FILE_FILTER_MEDIA = f"File video o audio ({_MEDIA_GLOB});;Tutti i file (*.*)"
+_SUBTITLE_GLOB = " ".join(f"*{e}" for e in sorted(SUPPORTED_SUBTITLE_EXTS))
+# Come col trascinamento: video e audio da trascrivere, SRT e .v2srt da aprire nell'editor
+FILE_FILTER_MEDIA = (f"Video, audio o sottotitoli ({_MEDIA_GLOB} {_SUBTITLE_GLOB});;"
+                     f"Video o audio ({_MEDIA_GLOB});;"
+                     f"Sottotitoli ({_SUBTITLE_GLOB});;Tutti i file (*.*)")
 _FORMATS_HINT = "MP4, MOV, MKV, WAV, MP3, M4A, FLAC…"
 
 # Etichette dei formati mostrate sotto la zona di rilascio (gruppi: video, audio, testo)
@@ -1610,11 +1614,13 @@ class _DesignDropZone(QWidget):
 
     def _open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Seleziona un file video o audio", "", FILE_FILTER_MEDIA
+            self, "Seleziona un file", "", FILE_FILTER_MEDIA
         )
         if path:
             if _is_media(path):
                 self.file_selected.emit(path)
+            elif _is_subtitle(path):
+                self.open_requested.emit(path)
             else:
                 self.file_error.emit(Path(path).suffix.lstrip(".").lower())
 
