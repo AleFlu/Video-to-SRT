@@ -156,3 +156,26 @@ def test_caption_style_is_saved_and_old_projects_have_none(tmp_path):
     save_project(SubtitleProject(subtitles=[Subtitle(0.0, 1.0, "ciao")]), str(path))
     assert "caption_style" not in path.read_text(encoding="utf-8")
     assert load_project(str(path))[0].caption_style == ""
+
+
+# ── Traduzione ────────────────────────────────────────────────────────────────
+
+def test_v2srt_roundtrip_translation_fields(tmp_path):
+    from core.subtitle_model import translated
+    p = SubtitleProject(subtitles=[translated(Subtitle(0, 1, "Hi."), "Ciao.")],
+                        source_language="en", target_language="it",
+                        translation_model="gemma-4-E4B-it-Q4_0")
+    save_project(p, str(tmp_path / "a.v2srt"))
+    q, _ = load_project(str(tmp_path / "a.v2srt"))
+    assert (q.source_language, q.target_language, q.translation_model) == \
+        ("en", "it", "gemma-4-E4B-it-Q4_0")
+    assert q.subtitles[0].source_text == "Hi." and q.is_translated()
+
+
+def test_old_v2srt_has_empty_translation_fields(tmp_path, project):
+    save_project(project, str(tmp_path / "b.v2srt"))
+    data = json.loads((tmp_path / "b.v2srt").read_text(encoding="utf-8"))
+    assert "source_language" not in data and "target_language" not in data
+    q, _ = load_project(str(tmp_path / "b.v2srt"))
+    assert (q.source_language, q.target_language, q.translation_model) == ("", "", "")
+    assert not q.is_translated()

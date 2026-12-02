@@ -166,6 +166,9 @@ class SplitSubtitleCommand(QUndoCommand):
                          asr_text=right_text if fresh else orig.asr_text,
                          uncertain=orig.uncertain, words=tuple(spans[k:]),
                          speakers=orig.speakers)
+        # Tradotto: l'originale non si sa dividere, resta intero sulla prima metà
+        left = replace(left, source_text=orig.source_text, source_words=orig.source_words,
+                       source_uncertain=orig.source_uncertain)
 
         self.model.replace_subtitle(self.row, left)
         self.model.insert_subtitle(self.row + 1, right)
@@ -182,7 +185,8 @@ class SplitSubtitleCommand(QUndoCommand):
             speakers=orig.speakers[:1], words=tuple(w for w in orig.words if w[0] < mid)))
         self.model.insert_subtitle(self.row + 1, replace(
             orig, start=mid, text=second, asr_text=second if fresh else orig.asr_text,
-            speakers=orig.speakers[1:], words=tuple(w for w in orig.words if w[0] >= mid)))
+            speakers=orig.speakers[1:], words=tuple(w for w in orig.words if w[0] >= mid),
+            source_text="", source_words=(), source_uncertain=()))
 
     def undo(self):
         if self._original is None:
@@ -225,6 +229,10 @@ class MergeWithNextCommand(QUndoCommand):
                 w for w in self._next.uncertain if w not in self._current.uncertain),
             words=_merged_words(self._current, self._next),
             speakers=speakers,
+            source_text=" ".join(t for t in (cur.source_text, nxt.source_text) if t),
+            source_words=_merged_source_words(cur, nxt),
+            source_uncertain=cur.source_uncertain + tuple(
+                w for w in nxt.source_uncertain if w not in cur.source_uncertain),
         )
         self.model.remove_subtitle(self.row + 1)
         self.model.replace_subtitle(self.row, merged)
@@ -241,6 +249,12 @@ def _merged_words(first: Subtitle, second: Subtitle) -> tuple:
     if not first.words and not second.words:
         return ()
     return tuple(word_spans(first)) + tuple(word_spans(second))
+
+
+def _merged_source_words(first: Subtitle, second: Subtitle) -> tuple:
+    """Parole originali di due sottotitoli tradotti uniti, così come sono: non si
+    riallineano al testo, che è la traduzione."""
+    return tuple(first.source_words) + tuple(second.source_words)
 
 
 def shifted_words(words: tuple, delta: float) -> tuple:
@@ -260,9 +274,10 @@ class ShiftWordsCommand(QUndoCommand):
 
     def _apply(self, delta: float):
         sub = self.model.subtitle_at(self.row)
-        if sub is not None and sub.words:
-            self.model.replace_subtitle(self.row, replace(sub, words=shifted_words(sub.words,
-                                                                                   delta)))
+        if sub is not None and (sub.words or sub.source_words):
+            self.model.replace_subtitle(self.row, replace(
+                sub, words=shifted_words(sub.words, delta),
+                source_words=shifted_words(sub.source_words, delta)))
 
     def redo(self):
         self._apply(self.delta)
@@ -339,7 +354,8 @@ class MoveSubtitleCommand(QUndoCommand):
         self.new_row = _sorted_row(self.model, start)
         self.model.insert_subtitle(self.new_row, replace(
             self._old, start=start, end=end,
-            words=shifted_words(self._old.words, start - self._old.start)))
+            words=shifted_words(self._old.words, start - self._old.start),
+            source_words=shifted_words(self._old.source_words, start - self._old.start)))
 
     def undo(self):
         self.model.remove_subtitle(self.new_row)

@@ -6,7 +6,7 @@ In Step 2 diventerà la base del QAbstractTableModel per l'editor.
 """
 
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Tuple
 
 # Parola con i suoi tempi: (inizio, fine, testo), secondi assoluti nel media
@@ -55,6 +55,11 @@ class Subtitle:
     # ("- …\n- …"). Vuoto = non noto. Le voci sono codici ("1", "2"…); i nomi sono in
     # ``SubtitleProject.speaker_names``.
     speakers: Tuple[str, ...] = ()
+    # Sottotitolo tradotto (``translated``): testo, parole con i tempi e parole incerte
+    # della trascrizione nella lingua originale. Vuoti se non è tradotto.
+    source_text: str = ""
+    source_words: Tuple[WordTiming, ...] = ()
+    source_uncertain: Tuple[str, ...] = ()
 
     @property
     def unedited(self) -> bool:
@@ -77,6 +82,12 @@ class Subtitle:
             d["words"] = [[round(a, 3), round(b, 3), t] for a, b, t in self.words]
         if self.speakers:
             d["speakers"] = list(self.speakers)
+        if self.source_text:
+            d["source_text"] = self.source_text
+        if self.source_words:
+            d["source_words"] = [[round(a, 3), round(b, 3), t] for a, b, t in self.source_words]
+        if self.source_uncertain:
+            d["source_uncertain"] = list(self.source_uncertain)
         return d
 
     @classmethod
@@ -98,12 +109,32 @@ class Subtitle:
             confidence = 1.0
         raw_asr = d.get("asr_text")
         asr_text = raw_asr.strip() if isinstance(raw_asr, str) else ""
-        raw_unc = d.get("uncertain")
-        uncertain = (tuple(str(w) for w in raw_unc if isinstance(w, str))
-                     if isinstance(raw_unc, (list, tuple)) else ())
+        raw_source = d.get("source_text")
         return cls(start=start, end=end, text=text, confidence=confidence,
-                   asr_text=asr_text, uncertain=uncertain, words=_parse_words(d.get("words")),
-                   speakers=parse_speakers(d.get("speakers")))
+                   asr_text=asr_text, uncertain=_parse_strings(d.get("uncertain")),
+                   words=_parse_words(d.get("words")),
+                   speakers=parse_speakers(d.get("speakers")),
+                   source_text=raw_source.strip() if isinstance(raw_source, str) else "",
+                   source_words=_parse_words(d.get("source_words")),
+                   source_uncertain=_parse_strings(d.get("source_uncertain")))
+
+
+def translated(sub: Subtitle, text: str) -> Subtitle:
+    """Copia di ``sub`` con il testo tradotto: tempi e voci restano, la trascrizione
+    (testo, parole, incerte) passa nei campi ``source_*``. Un sottotitolo già tradotto
+    tiene l'originale che ha: si ritraduce sempre dalla lingua del video."""
+    return replace(sub, text=text,
+                   source_text=sub.source_text or sub.text,
+                   source_words=sub.source_words or sub.words,
+                   source_uncertain=sub.source_uncertain or sub.uncertain,
+                   asr_text="", uncertain=(), words=())
+
+
+def _parse_strings(raw) -> Tuple[str, ...]:
+    """Lista di parole da JSON; le voci non stringa si scartano."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(str(w) for w in raw if isinstance(w, str))
 
 
 def _parse_words(raw) -> Tuple[WordTiming, ...]:
@@ -137,6 +168,11 @@ class SubtitleProject:
     # "auto", "2"…). Vuoti = non noto (SRT importato, progetto vecchio)
     subtitle_format: str = ""
     speakers_setting: str = ""
+    # Traduzione: lingua del video ("en"…), lingua dei sottotitoli ("it") e modello usato.
+    # Vuoti = non tradotto
+    source_language: str = ""
+    target_language: str = ""
+    translation_model: str = ""
 
     def __post_init__(self):
         # source_path è sempre una stringa (mai None)
@@ -151,6 +187,13 @@ class SubtitleProject:
         self.speaker_names = {}
         self.subtitle_format = ""
         self.speakers_setting = ""
+        self.source_language = ""
+        self.target_language = ""
+        self.translation_model = ""
+
+    def is_translated(self) -> bool:
+        """True se almeno un sottotitolo porta il testo originale (progetto tradotto)."""
+        return any(s.source_text for s in self.subtitles)
 
     def speaker_label(self, code: str) -> str:
         """Nome della voce ``code`` ("Persona 1" se non ne ha uno)."""

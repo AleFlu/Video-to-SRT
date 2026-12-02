@@ -13,13 +13,17 @@ Schema:
   "speaker_names": {"1": "Nico"}, # opzionale: nomi dati alle voci
   "subtitle_format": "reel",     # opzionale: formato della trascrizione
   "speakers_setting": "2",       # opzionale: voci scelte per la trascrizione
+  "source_language": "en",       # opzionale: lingua del video (progetto tradotto)
+  "target_language": "it",       # opzionale: lingua dei sottotitoli tradotti
+  "translation_model": "gemma-4-E4B-it-Q4_0",  # opzionale: modello di traduzione
   "subtitles": [
     { "start": 1.23, "end": 4.56, "text": "Ciao mondo", "speakers": ["1"] },
+    { ..., "text": "Ciao.", "source_text": "Hi." },   # tradotto: testo originale
     ...
   ]
 }
 
-Voci e nomi sono campi facoltativi: la versione resta 1 e le versioni dell'app che non li
+Voci, nomi e campi della traduzione sono facoltativi: la versione resta 1 e le versioni dell'app che non li
 conoscono li ignorano.
 """
 
@@ -32,6 +36,10 @@ from core.srt_io import _write_text
 from core.subtitle_model import Subtitle, SubtitleProject
 
 _V2SRT_VERSION = 1
+
+# Campi di testo facoltativi del progetto, salvati solo se non vuoti
+_OPTIONAL_STRINGS = ("subtitle_format", "speakers_setting", "source_language",
+                     "target_language", "translation_model")
 EXTENSION = ".v2srt"
 
 
@@ -48,10 +56,9 @@ def save_project(project: SubtitleProject, output_path: str,
         data["caption_style"] = project.caption_style
     if project.speaker_names:
         data["speaker_names"] = dict(project.speaker_names)
-    if project.subtitle_format:
-        data["subtitle_format"] = project.subtitle_format
-    if project.speakers_setting:
-        data["speakers_setting"] = project.speakers_setting
+    for key in _OPTIONAL_STRINGS:
+        if getattr(project, key):
+            data[key] = getattr(project, key)
     _write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -103,7 +110,7 @@ def load_project(path: str) -> Tuple[SubtitleProject, Dict]:
         project.speaker_names = {str(k): str(v).strip() for k, v in names.items()
                                  if isinstance(v, str) and v.strip()}
 
-    for key in ("subtitle_format", "speakers_setting"):
+    for key in _OPTIONAL_STRINGS:
         value = data.get(key)
         setattr(project, key, value if isinstance(value, str) else "")
 

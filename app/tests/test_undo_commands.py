@@ -124,3 +124,63 @@ def test_replace_all_single_undo(model):
     assert stack.count() == 1
     stack.undo()
     assert _texts(model) == ["uno due tre quattro", "cinque", "sei"]
+
+
+# ── Sottotitoli tradotti: testo originale ─────────────────────────────────────
+
+@pytest.fixture
+def translated_model():
+    from core.subtitle_model import translated
+    return SubtitleTableModel([
+        translated(Subtitle(0, 2, "Hello everyone", words=((0.0, 0.8, "Hello"),
+                                                           (0.9, 2.0, "everyone"))),
+                   "Ciao a tutti"),
+        translated(Subtitle(2, 3, "Hello", uncertain=("Hello",)), "Ciao"),
+        translated(Subtitle(3, 4, "there.", uncertain=("there.",)), "lì."),
+    ])
+
+
+def test_split_keeps_source_on_first_half(translated_model):
+    stack = QUndoStack()
+    stack.push(SplitSubtitleCommand(translated_model, 0, 4))
+    left, right = translated_model.subtitle_at(0), translated_model.subtitle_at(1)
+    assert (left.text, right.text) == ("Ciao", "a tutti")
+    assert left.source_text == "Hello everyone" and len(left.source_words) == 2
+    assert right.source_text == "" and right.source_words == () and right.source_uncertain == ()
+    stack.undo()
+    assert translated_model.subtitle_at(0).text == "Ciao a tutti"
+    assert translated_model.subtitle_at(0).source_text == "Hello everyone"
+
+
+def test_split_dialogue_keeps_source_on_first_line():
+    from core.subtitle_model import translated
+    m = SubtitleTableModel([translated(
+        Subtitle(0, 2, "- Hi.\n- Hey.", speakers=("1", "2")), "- Ciao.\n- Ehi.")])
+    QUndoStack().push(SplitSubtitleCommand(m, 0, 5))
+    assert m.subtitle_at(0).source_text == "- Hi.\n- Hey."
+    assert m.subtitle_at(1).source_text == ""
+
+
+def test_merge_joins_source_text(translated_model):
+    stack = QUndoStack()
+    stack.push(MergeWithNextCommand(translated_model, 1))
+    merged = translated_model.subtitle_at(1)
+    assert merged.text == "Ciao lì."
+    assert merged.source_text == "Hello there."
+    assert merged.source_uncertain == ("Hello", "there.")
+    stack.undo()
+    assert translated_model.subtitle_at(1).source_text == "Hello"
+
+
+def test_moving_translated_subtitle_shifts_source_words():
+    from core.subtitle_model import translated
+    from core.undo_commands import MoveSubtitleCommand, ShiftWordsCommand
+    m = SubtitleTableModel([translated(
+        Subtitle(0, 2, "Hello everyone", words=((0.0, 0.8, "Hello"), (0.9, 2.0, "everyone"))),
+        "Ciao a tutti")])
+    stack = QUndoStack()
+    stack.push(MoveSubtitleCommand(m, 0, 5.0, 7.0))
+    assert m.subtitle_at(0).source_words[0][:2] == (5.0, 5.8)
+    stack.undo()
+    stack.push(ShiftWordsCommand(m, 0, 1.0))
+    assert m.subtitle_at(0).source_words[1][:2] == (1.9, 3.0)

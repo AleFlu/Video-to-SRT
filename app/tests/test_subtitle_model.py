@@ -96,3 +96,39 @@ def test_project_source_path_is_string():
     assert SubtitleProject().source_path == ""
     p = SubtitleProject(source_path=None)
     assert p.source_path == ""
+
+
+# ── Traduzione: testo originale ───────────────────────────────────────────────
+
+def test_translated_moves_asr_fields_to_source():
+    from core.subtitle_model import translated
+    s = Subtitle(1.0, 2.0, "Hello there.", asr_text="Hello there.", uncertain=("there",),
+                 words=((1.0, 1.4, "Hello"), (1.5, 2.0, "there.")), speakers=("1",))
+    t = translated(s, "Ciao a tutti.")
+    assert (t.start, t.end, t.speakers) == (1.0, 2.0, ("1",))
+    assert t.text == "Ciao a tutti." and t.asr_text == ""
+    assert t.words == () and t.uncertain == ()
+    assert t.source_text == "Hello there." and t.source_words == s.words
+    assert t.source_uncertain == ("there",)
+    assert translated(t, "Salve.").source_text == "Hello there."   # ritradurre dall'originale
+
+
+def test_source_fields_roundtrip_in_dict_only_when_set():
+    from core.subtitle_model import translated
+    assert "source_text" not in Subtitle(0, 1, "x").to_dict()
+    t = translated(Subtitle(0, 1, "Hi.", words=((0.0, 1.0, "Hi."),), uncertain=("Hi.",)),
+                   "Ciao.")
+    back = Subtitle.from_dict(t.to_dict())
+    assert back.source_text == "Hi." and back.source_words == ((0.0, 1.0, "Hi."),)
+    assert back.source_uncertain == ("Hi.",)
+
+
+def test_project_is_translated_and_clear_resets_languages():
+    from core.subtitle_model import translated
+    p = SubtitleProject(subtitles=[Subtitle(0, 1, "x")])
+    assert not p.is_translated()
+    p.subtitles = [translated(Subtitle(0, 1, "Hi."), "Ciao.")]
+    p.source_language, p.target_language, p.translation_model = "en", "it", "m"
+    assert p.is_translated()
+    p.clear()
+    assert (p.source_language, p.target_language, p.translation_model) == ("", "", "")
