@@ -913,3 +913,62 @@ def test_recover_skipped_speech_splits_a_segment_that_spans_the_hole(monkeypatch
     subs = engine._build_subtitles(merged, LayoutRules(), 47.0, True)
     text = " ".join(s["text"] for s in subs)
     assert "maggior cura" in text and "passaggio fondamentale" in text
+
+
+# ── Lingua "Automatica": rilevamento prima della decodifica ──────────────────
+
+def _auto_model(detect, captured):
+    words = [_w(" Ciao", 0.0, 0.4), _w(" a", 0.45, 0.5), _w(" tutti.", 0.55, 1.0)]
+
+    class Model:
+        def detect_language(self, audio=None, **kw):
+            captured.append(("detect", len(audio)))
+            return detect
+
+        def transcribe(self, audio, **kwargs):
+            captured.append(("transcribe", kwargs))
+            return iter([_seg(words)]), SimpleNamespace(duration=2.0, language=detect[0],
+                                                        language_probability=detect[1])
+    return Model()
+
+
+def _transcribe_auto(monkeypatch, detect, language=None, seconds=45.0):
+    captured, langs = [], []
+    monkeypatch.setattr(engine, "_setup_environment", lambda: None)
+    monkeypatch.setattr(engine, "_get_or_load_model",
+                        lambda *a, **k: _auto_model(detect, captured))
+    monkeypatch.setattr(engine, "_decode_pcm", lambda path: _Pcm(seconds))
+    engine.transcribe("x.wav", denoise=False, vad_filter=False, language=language,
+                      on_language=langs.append)
+    params = next(kw for kind, kw in captured if kind == "transcribe")
+    return captured, params, langs
+
+
+def test_auto_detects_then_decodes_with_that_language_prompt(monkeypatch):
+    from core.transcription_config import TranscriptionConfig
+    captured, params, langs = _transcribe_auto(monkeypatch, ("it", 0.98, []))
+    assert captured[0] == ("detect", 30 * 16000)         # solo i primi 30 s
+    assert params["language"] == "it"
+    assert params["initial_prompt"] == TranscriptionConfig().decoding.prompt_for("it")
+    assert langs == ["it"]
+
+
+def test_auto_low_confidence_keeps_old_behaviour(monkeypatch):
+    from core.transcription_config import TranscriptionConfig
+    _, params, langs = _transcribe_auto(monkeypatch, ("en", 0.3, []))
+    assert params["language"] is None
+    assert params["initial_prompt"] == TranscriptionConfig().decoding.prompt_for(None)
+    assert langs == ["en"]                    # la lingua che Whisper usa alla fine
+
+
+def test_chosen_language_is_announced_without_detecting(monkeypatch):
+    captured, params, langs = _transcribe_auto(monkeypatch, ("en", 0.99, []), language="it")
+    assert all(kind != "detect" for kind, _ in captured)
+    assert params["language"] == "it" and langs == ["it"]
+
+
+def test_release_model_empties_cache():
+    engine._model_cache["model"] = object()
+    engine._model_cache["model_key"] = ("tiny",)
+    engine.release_model()
+    assert engine._model_cache["model"] is None and engine._model_cache["model_key"] is None

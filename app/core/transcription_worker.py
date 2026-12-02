@@ -74,6 +74,7 @@ class TranscriptionWorker(QObject):
       - progress(float)  : 0.0 .. 1.0
       - text(float, str) : frase appena trascritta (inizio in secondi, testo)
       - audio(float, float): durata e secondi di parlato, prima del primo blocco
+      - language(str)    : lingua del video (scelta o rilevata), appena è nota
       - finished(list)   : lista di dict {start,end,text,confidence}
       - failed(str)      : errore
       - cancelled()      : annullato dall'utente
@@ -83,6 +84,7 @@ class TranscriptionWorker(QObject):
     progress = Signal(float)
     text = Signal(float, str)
     audio = Signal(float, float)
+    language = Signal(str)
     finished = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
@@ -122,6 +124,7 @@ class TranscriptionWorker(QObject):
                 on_progress=lambda v: self.progress.emit(float(v)),
                 on_text=lambda start, t: self.text.emit(float(start), t),
                 on_audio=lambda d, sp: self.audio.emit(float(d), float(sp)),
+                on_language=lambda code: self.language.emit(str(code)),
             )
 
             if self._cancel_event.is_set():

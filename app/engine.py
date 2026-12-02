@@ -523,6 +523,15 @@ def _get_or_load_model(model_size: str = DEFAULT_MODEL,
     return model
 
 
+def release_model() -> None:
+    """Libera il modello Whisper in memoria (prima della traduzione: su un Mac da 8 GB
+    Whisper e il modello di traduzione non stanno insieme)."""
+    with _model_lock:
+        _model_cache["model"] = None
+        _model_cache["model_key"] = None
+    gc.collect()
+
+
 def preload_model(model_size: str = DEFAULT_MODEL,
                   on_status: Optional[Callable] = None) -> bool:
     """Pre-carica il modello all'avvio se è già sul computer (mai un download allo
@@ -859,6 +868,7 @@ def _transcribe_whisperx(
     cancel_event: Optional[threading.Event] = None,
     on_status: Optional[Callable] = None,
     on_progress: Optional[Callable] = None,
+    on_language: Optional[Callable[[str], None]] = None,
 ) -> List[Dict]:
     import whisperx
 
@@ -894,6 +904,8 @@ def _transcribe_whisperx(
         gc.collect()
 
     detected_lang = result.get("language") or language
+    if on_language and detected_lang:
+        on_language(detected_lang)
     logger.info("WhisperX: lingua rilevata = %s, %d segmenti grezzi",
                 detected_lang, len(result.get("segments", [])))
 
@@ -995,6 +1007,7 @@ def transcribe(
     on_progress: Optional[Callable] = None,
     on_text: Optional[Callable[[float, str], None]] = None,
     on_audio: Optional[Callable[[float, float], None]] = None,
+    on_language: Optional[Callable[[str], None]] = None,
 ) -> List[Dict]:
     """Trascrive ``input_path`` e restituisce i sottotitoli come dict start/end/text.
 
@@ -1007,6 +1020,7 @@ def transcribe(
     l'avanzamento arriva a blocchi di 30 s di audio, il testo mostra che sta lavorando.
     ``on_audio(durata, parlato)`` arriva prima del primo blocco: secondi di audio e di
     parlato da trascrivere (dopo il VAD), per stimare l'avanzamento mentre si aspetta.
+    ``on_language(codice)`` arriva una volta, appena si sa la lingua (scelta o rilevata).
     """
     language = normalize_language(language)
     config = config or TranscriptionConfig()
@@ -1047,7 +1061,7 @@ def transcribe(
                 return _transcribe_whisperx(
                     audio_path, model_size=model_size, beam_size=beam_size,
                     language=language, config=config, cancel_event=cancel_event,
-                    on_status=on_status, on_progress=on_progress,
+                    on_status=on_status, on_progress=on_progress, on_language=on_language,
                 )
             except TranscriptionCancelled:
                 raise
@@ -1059,7 +1073,7 @@ def transcribe(
             audio_path, model_size=model_size, beam_size=beam_size, vad_filter=vad_filter,
             language=language, config=config, cancel_event=cancel_event,
             on_status=on_status, on_progress=on_progress, on_text=on_text, on_audio=on_audio,
-            source_path=input_path,
+            source_path=input_path, on_language=on_language,
         )
     finally:
         if preprocessed_path:
@@ -1083,6 +1097,7 @@ def _transcribe_faster_whisper(
     on_text: Optional[Callable[[float, str], None]],
     on_audio: Optional[Callable[[float, float], None]],
     source_path: Optional[str] = None,
+    on_language: Optional[Callable[[str], None]] = None,
 ) -> List[Dict]:
     """Backend standard: decodifica, recupero del parlato saltato, voci, sottotitoli
     (15–100 %). Le voci si riconoscono sull'audio originale ``source_path`` (i modelli sono
@@ -1093,6 +1108,15 @@ def _transcribe_faster_whisper(
     logger.info("Uso il backend faster-whisper")
     model = _get_or_load_model(model_size, on_status=on_status)
     progress(0.15)
+
+    # Lingua "Automatica": la si rileva sui primi 30 s e, se è sicura, si decodifica come
+    # se l'avesse scelta l'utente (prompt iniziale della lingua compreso)
+    audio_pcm = None
+    if language is None:
+        audio_pcm = _load_pcm(audio_path)
+        language = _detect_language(model, audio_pcm, status)
+    if on_language and language is not None:
+        on_language(language)
 
     params = _decode_options(model, config, language, beam_size)
     _check_cancel(cancel_event)
@@ -1108,6 +1132,8 @@ def _transcribe_faster_whisper(
         _check_cancel(cancel_event)
         vad_label = " · VAD attivo" if vad_active else (" · VAD off" if vad_filter else "")
         status(f"Lingua: {info.language} ({info.language_probability:.0%}){vad_label}")
+        if on_language and language is None:      # rilevamento incerto: decide Whisper
+            on_language(info.language)
         raw_segments = _collect_segments(first_seg, segments_iter, info.duration or 0,
                                          cancel_event, status, progress, on_text)
     finally:
@@ -1115,7 +1141,8 @@ def _transcribe_faster_whisper(
 
     # Tratti di parlato che Whisper ha saltato (con o senza filtro VAD): ritrascritti
     _check_cancel(cancel_event)
-    audio_pcm = _load_pcm(audio_path)
+    if audio_pcm is None:
+        audio_pcm = _load_pcm(audio_path)
     raw_segments = _recover_with_audio(model, audio_pcm, raw_segments, params,
                                        language or info.language, config, cancel_event,
                                        on_status)
@@ -1237,6 +1264,28 @@ def _collect_segments(first_seg, segments_iter, duration: float,
             progress(min(0.15 + (seg.end / duration) * 0.75, 0.90))
             status(f"Trascrizione in corso... {int(seg.end / duration * 100)}%")
     return raw_segments
+
+
+# Rilevamento della lingua: secondi di audio ascoltati e probabilità minima per fidarsi
+DETECT_SECONDS = 30
+DETECT_MIN_PROB = 0.5
+
+
+def _detect_language(model, audio_pcm, status: Callable) -> Optional[str]:
+    """La lingua dei primi ``DETECT_SECONDS`` di audio se Whisper ne è sicuro almeno al
+    ``DETECT_MIN_PROB``; None altrimenti (decide Whisper durante la decodifica)."""
+    if audio_pcm is None or not hasattr(model, "detect_language"):
+        return None
+    try:
+        lang, prob, _ = model.detect_language(audio=audio_pcm[:DETECT_SECONDS * _SAMPLE_RATE])
+    except Exception as e:  # noqa: BLE001 — il rilevamento è un aiuto, mai bloccante
+        logger.warning("Rilevamento della lingua non riuscito: %s", e)
+        return None
+    logger.info("Lingua rilevata: %s (%.0f%%)", lang, prob * 100)
+    if prob >= DETECT_MIN_PROB and lang:
+        status(f"Lingua rilevata: {lang} ({prob:.0%})")
+        return normalize_language(lang)
+    return None
 
 
 def _load_pcm(audio_path: str):

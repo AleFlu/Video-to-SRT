@@ -140,3 +140,20 @@ def test_engine_confidence_reaches_subtitle_model():
     project.load_from_segments([{"start": 0.0, "end": 1.0, "text": "x", "confidence": 0.25},
                                 {"start": 1.1, "end": 2.0, "text": "y"}], "a.mp4")
     assert [s.confidence for s in project.subtitles] == [0.25, 1.0]
+
+
+def test_worker_emits_language(monkeypatch):
+    class Cancelled(Exception):
+        pass
+
+    def fake_transcribe(**kw):
+        kw["on_language"]("en")
+        return [{"start": 0.0, "end": 1.0, "text": "x"}]
+
+    fake = types.SimpleNamespace(transcribe=fake_transcribe, TranscriptionCancelled=Cancelled)
+    monkeypatch.setitem(sys.modules, "engine", fake)
+    w = TranscriptionWorker({"input_path": "a.mp4", "language": "auto"})
+    langs = []
+    w.language.connect(langs.append)
+    w.run()
+    assert langs == ["en"]
