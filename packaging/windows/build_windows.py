@@ -21,6 +21,7 @@ Note Windows specifiche:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -133,6 +134,11 @@ def build(onefile: bool = False, clean: bool = False):
         "--hidden-import", "spellchecker",
         "--add-data", f"{italian_dictionary()}{os.pathsep}spellchecker/resources",
     ]
+
+    # Traduzione (facoltativa): llama-cpp-python con le sue librerie llama/ggml (Metal su
+    # macOS ARM). Senza il pacchetto l'app trascrive e dice "llama-cpp-python non installato".
+    if importlib.util.find_spec("llama_cpp") is not None:
+        cmd += ["--collect-all", "llama_cpp"]
 
     if ffmpeg_path:
         cmd += ["--add-binary", f"{ffmpeg_path}{os.pathsep}."]

@@ -80,3 +80,10 @@ def test_macho_detection(tmp_path):
     txt = tmp_path / "file.txt"
     txt.write_text("ciao", encoding="utf-8")
     assert check_bundle.is_macho(lib) and not check_bundle.is_macho(txt)
+
+
+def test_check_translation_reports_version(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(__version__="0.3.38"))
+    assert self_test.check_translation() == "llama-cpp-python 0.3.38 caricato"
+    assert any(fn is self_test.check_translation for _, fn, _ in self_test.CHECKS)

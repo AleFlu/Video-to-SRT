@@ -38,6 +38,7 @@ Struttura file risultante nell'app:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import platform
 import shutil
@@ -225,6 +226,11 @@ def build(sign_id: str | None = None, with_model: bool = False):
         "--exclude-module", "tensorflow",
         "--exclude-module", "torch",
     ]
+
+    # Traduzione (facoltativa): llama-cpp-python con le sue librerie llama/ggml (Metal su
+    # macOS ARM). Senza il pacchetto l'app trascrive e dice "llama-cpp-python non installato".
+    if importlib.util.find_spec("llama_cpp") is not None:
+        cmd += ["--collect-all", "llama_cpp"]
 
     # Icona
     if ICON_FILE.exists():

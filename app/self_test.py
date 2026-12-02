@@ -95,6 +95,13 @@ def check_speakers() -> str:
     return "sherpa-onnx e modelli delle voci caricati"
 
 
+def check_translation() -> str:
+    """Traduzione: llama-cpp-python (e le sue librerie ggml/Metal) si importa. Il modello
+    non è nell'app (si scarica alla prima traduzione), quindi non si carica."""
+    import llama_cpp
+    return f"llama-cpp-python {getattr(llama_cpp, '__version__', '?')} caricato"
+
+
 def check_qt() -> str:
     from PySide6.QtCore import QByteArray
     from PySide6.QtMultimedia import QMediaFormat
@@ -169,6 +176,8 @@ CHECKS: List[Tuple[str, Callable[[], Optional[str]], bool]] = [
     ("CTranslate2", check_ctranslate2, True),
     ("VAD", check_vad, True),
     ("voci", check_speakers, True),
+    # facoltativa: senza llama-cpp-python l'app trascrive e lo dice (Windows, Intel)
+    ("traduzione", check_translation, False),
     ("Qt", check_qt, True),
     ("esportazione", check_export_and_preprocess, True),
     ("ortografia", check_spelling, True),

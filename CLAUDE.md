@@ -30,6 +30,7 @@ app/                          # tutta l'applicazione
 │   ├── transcription_config.py  # configurazione .vsrtconfig (decodifica, glossario, VAD, leggibilità, voci)
 │   ├── diarization.py        # chi parla e quando (sherpa-onnx) e voce di ogni parola
 │   ├── whisper_models.py     # catalogo modelli, modello consigliato (RAM/GPU), cache HF, download
+│   ├── translation*.py, translator.py, translate_project.py  # traduzione locale (vedi Trappole)
 │   ├── burn_in.py            # video MP4 con i sottotitoli impressi (Qt disegna, ffmpeg overlay)
 │   ├── subtitle_render.py    # disegno dei sottotitoli sul video: uno solo per anteprima e burn-in
 │   ├── spelling.py           # ortografia italiana (pyspellchecker) e parole incerte di Whisper
@@ -192,6 +193,25 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   `tools/diarizza_prova.py` mostra chi parla su una clip. Predefinito "off".
   Nella Home la riga sotto il menu dice perché non è disponibile o quanto costa
   (`SPEAKER_SECS_PER_MIN`, ~10 s per minuto di audio); resta anche con REEL (interviste).
+- **Traduzione** (design in `docs/superpowers/specs/2026-12-01-traduzione-design.md`, misure in
+  `docs/plans/traduzione-fase0-risultati.md`): video in un'altra lingua → sottotitoli italiani,
+  in locale con Gemma 4 E4B Q4_0 (`core.translation_models.MODEL`, ~4,6 GB da Hugging Face,
+  scaricato una volta dopo la domanda all'avvio, oppure un `.gguf` scelto a mano in
+  `translation/model_path`) via llama-cpp-python (`core.translator.LlamaTranslator`, turni
+  `<|turn>user … <turn|>`: `gemma4_turn`). Flusso: Avvia → trascrizione → (`language` del
+  worker, `needs_translation`) → autosave subito → `engine.release_model()` (un solo modello
+  in memoria su 8 GB) → `TranslationWorker` → progetto con `source_text`/`source_words` e
+  `source_language`/`target_language`/`translation_model`. Annullata o fallita: si apre il
+  progetto trascritto, mai vuoto. Prompt "via di mezzo" e blocchi da 25
+  (`core.translation`); film sottotitolo per sottotitolo, reel e Dinamico frase intera
+  ridivisa nell'intervallo della frase (`core.translation_reflow`) con punteggiatura
+  leggera. Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni). Editor:
+  "Mostra originale" (colonna `COL_SOURCE`, `editor/show_source`) e "Traduci in italiano…"
+  (menu Modifica, un solo annullamento: `ReplaceSubtitlesCommand`). Senza llama-cpp-python
+  l'app trascrive e lo dice. I worker finti nei test di trascrizione devono avere anche il
+  segnale `language`; quelli di traduzione `status/progress/text/finished/failed/cancelled`.
+  `tools/traduzione_prova.py <clip> <modello.gguf> esito.json` misura qualità (chrF) e
+  velocità su clip con riferimento.
 - **Benchmark prima/dopo**: `tools/benchmark.py <cartella clip> prima.json`, poi dopo la modifica
   `... dopo.json --confronta prima.json`: testo identico e tempi per clip (WER se c'è un
   riferimento in `<cartella>/riferimenti/`). Da usare per ogni modifica al motore. Con un
@@ -203,7 +223,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
 - **Editor modificato + nuova apertura**: chiedere sempre conferma prima di sovrascrivere; una sola
   trascrizione alla volta; `_editor_loaded` in `ProjectWidget` evita doppi caricamenti.
 - **PyInstaller**: solo i moduli Qt usati (`--hidden-import PySide6.Qt…`, niente `--collect-all
-  PySide6`: WebEngine pesa ~650 MB), `--collect-all ctranslate2/onnxruntime` e `--paths app`.
+  PySide6`: WebEngine pesa ~650 MB), `--collect-all ctranslate2/onnxruntime` e `--paths app`;
+  `--collect-all llama_cpp` solo se il pacchetto c'è (traduzione, `self_test.check_translation`).
   In app "frozen" `engine.py` cerca `ffmpeg` e `whisper_model` (solo con `--with-model`) in
   `sys._MEIPASS`.
 - **Modelli Whisper**: mai scaricati allo splash. La Home segna il consigliato
