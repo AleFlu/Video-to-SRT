@@ -184,3 +184,20 @@ def test_moving_translated_subtitle_shifts_source_words():
     stack.undo()
     stack.push(ShiftWordsCommand(m, 0, 1.0))
     assert m.subtitle_at(0).source_words[1][:2] == (1.9, 3.0)
+
+
+# ── Traduzione dall'editor: un solo passo di annullamento ─────────────────────
+
+def test_replace_subtitles_is_one_undo_step(model):
+    from core.subtitle_model import translated
+    from core.undo_commands import ReplaceSubtitlesCommand
+    old = list(model.subtitles())
+    stack = QUndoStack()
+    stack.push(ReplaceSubtitlesCommand(model, [translated(s, "x") for s in old]))
+    assert _texts(model) == ["x"] * len(old)
+    assert stack.count() == 1 and stack.undoText() == "Traduci in italiano"
+    stack.undo()
+    assert _texts(model) == [s.text for s in old]
+    assert all(not s.source_text for s in model.subtitles())
+    stack.redo()
+    assert model.subtitle_at(0).source_text == old[0].text

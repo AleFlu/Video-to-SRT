@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 from core import timing_edit
 from core.subtitle_model import Subtitle
 from core.subtitle_table_model import (
-    SubtitleTableModel, COL_INDEX, COL_START, COL_END, COL_DUR, COL_CPS, COL_TEXT,
+    SubtitleTableModel, COL_INDEX, COL_START, COL_END, COL_DUR, COL_CPS, COL_TEXT, COL_SOURCE,
     ISSUE_EMPTY, ISSUE_END_BEFORE_START, ISSUE_OVERLAP, ISSUE_TOO_FAST, ISSUE_TOO_SHORT,
 )
 from core.transcription_config import active_readability
@@ -194,13 +194,14 @@ class _HintButton(QPushButton):
 
 
 class _HintToolButton(QToolButton):
-    """Come `_HintButton`, per l'azione dell'Ispettore (QToolButton con azione di default)."""
+    """Come `_HintButton`, per le azioni attivabili della toolbar (Ispettore, Mostra
+    originale): QToolButton con azione di default."""
 
-    def __init__(self, hint: str = "", parent=None):
+    def __init__(self, hint: str = "", parent=None, name: str = "tbInspector"):
         super().__init__(parent)
         self._hint = hint
         self._show_hint = True
-        self.setObjectName("tbInspector")
+        self.setObjectName(name)
 
     def hint(self) -> str:
         return self._hint if self._show_hint else ""
@@ -329,6 +330,14 @@ class _TableDelegate(QStyledItemDelegate):
         if col == COL_TEXT:
             self._paint_text_cell(painter, inner, index, text, selected)
             return
+        if col == COL_SOURCE:
+            # "Originale": testo prima della traduzione, attenuato, su una riga come il testo
+            painter.setFont(self._ui)
+            painter.setPen(theme.qcolor("dim"))
+            flat = " ".join(text.split())
+            elided = painter.fontMetrics().elidedText(flat, Qt.ElideRight, inner.width())
+            painter.drawText(inner, Qt.AlignLeft | Qt.AlignVCenter, elided)
+            return
 
         painter.setFont(self._mono)
         if col == COL_INDEX:
@@ -401,6 +410,9 @@ class _TableDelegate(QStyledItemDelegate):
                        top + fm.ascent() + 3, theme.qcolor("err"))
 
 
+_SHOW_SOURCE_KEY = "editor/show_source"   # colonna "Originale" accesa o spenta
+
+
 class SubtitleTimeline(QWidget):
     """
     Timeline sottotitoli con toolbar compatta integrata.
@@ -411,6 +423,7 @@ class SubtitleTimeline(QWidget):
     jkl_pressed = Signal(str)   # "J" | "K" | "L"
     status_text = Signal(str)   # testo per la status bar esterna
     import_requested = Signal(str)   # path scelto con "+ Importa" (gestito da ProjectWidget)
+    translate_requested = Signal()   # "Traduci in italiano" (gestito da ProjectWidget)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -511,6 +524,7 @@ class SubtitleTimeline(QWidget):
         for col in (COL_INDEX, COL_START, COL_END, COL_DUR, COL_CPS):
             h.setSectionResizeMode(col, QHeaderView.Interactive)
         h.setSectionResizeMode(COL_TEXT, QHeaderView.Stretch)
+        h.setSectionResizeMode(COL_SOURCE, QHeaderView.Stretch)   # larga quanto il testo
         h.setStretchLastSection(True)
         h.setSectionsMovable(False)
         # allineamento e altezza anche dopo restoreState (lo stato salvato li include)
@@ -556,9 +570,10 @@ class SubtitleTimeline(QWidget):
                 h.restoreState(state)
         except Exception:  # noqa: BLE001
             logger.warning("Larghezze colonne salvate non valide: ignorate", exc_info=True)
-        # uno stato vecchio non deve nascondere colonne né cambiare le modalità
+        # uno stato vecchio non deve nascondere colonne né cambiare le modalità;
+        # "Originale" si vede solo nei progetti tradotti (_sync_source_column)
         for col in range(h.count()):
-            h.setSectionHidden(col, False)
+            h.setSectionHidden(col, col == COL_SOURCE)
         self._apply_header_modes()
 
     # ---- Toolbar ----
@@ -661,6 +676,29 @@ class SubtitleTimeline(QWidget):
         self._insp_btn.setCursor(Qt.PointingHandCursor)
         tb.addWidget(self._insp_btn)
 
+        # ── Mostra originale (solo nei progetti tradotti) ─────────────────────
+        self.act_show_source = QAction("Mostra originale", self)
+        icons.bind_icon(self.act_show_source, "translate", "text")
+        self.act_show_source.setCheckable(True)
+        self.act_show_source.setChecked(bool(QSettings("VideoSRT", "v2").value(
+            _SHOW_SOURCE_KEY, False, type=bool)))
+        self.act_show_source.setToolTip("Mostra il testo originale accanto alla traduzione")
+        self.act_show_source.toggled.connect(self._on_show_source_toggled)
+        self._source_btn = _HintToolButton("", name="tbSource")
+        self._source_btn.setDefaultAction(self.act_show_source)
+        self._source_btn.setAccessibleName("Mostra originale")
+        self._source_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._source_btn.setIconSize(QSize(16, 16))
+        self._source_btn.setCursor(Qt.PointingHandCursor)
+        self._source_tb_action = tb.addWidget(self._source_btn)
+        self.act_show_source.setVisible(False)
+        self._source_tb_action.setVisible(False)
+
+        # Traduci in italiano: nel menu Modifica (SRT importato, progetto non tradotto)
+        self.act_translate = QAction("Traduci in italiano…", self)
+        self.act_translate.triggered.connect(self.translate_requested)
+        self.act_translate.setVisible(False)
+
         # ── Spacer ────────────────────────────────────────────────────────────
         spacer = QWidget()
         spacer.setStyleSheet("background: transparent;")
@@ -752,7 +790,7 @@ class SubtitleTimeline(QWidget):
         """Controlli nell'ordine di Tab: toolbar (sinistra → destra), ricerca, tabella, inspector."""
         tb = self._toolbar
         chain = [tb.widgetForAction(self.act_undo), tb.widgetForAction(self.act_redo),
-                 *self._tb_buttons, self._insp_btn, self._search_box,
+                 *self._tb_buttons, self._insp_btn, self._source_btn, self._search_box,
                  self._export_btn, self._export_arrow, self.view]
         chain += self.inspector.focus_chain()
         return [w for w in chain if w is not None]
@@ -833,16 +871,18 @@ class SubtitleTimeline(QWidget):
             )
         insp_hint = self._insp_btn.hint()
         right = _HINT_PAD + (_HINT_GAP + _hint_width(insp_hint) if insp_hint else 0)
-        self._insp_btn.setStyleSheet(
-            "QToolButton#tbInspector {"
-            f"  color: {c('text')}; padding: 0 {right}px 0 {_HINT_PAD}px;"
-            "  background: transparent; border: 1px solid transparent; border-radius: 4px;"
-            f"  min-height: {_BTN_HEIGHT - 2}px; font-size: 13px;"
-            "}"
-            f"QToolButton#tbInspector:hover {{ background: {c('raise')}; }}"
-            f"QToolButton#tbInspector:checked {{ background: {c('raise')}; }}"
-            + theme.focus_rule("QToolButton#tbInspector", 4)
-        )
+        for btn, name, pad_right in ((self._insp_btn, "tbInspector", right),
+                                     (self._source_btn, "tbSource", _HINT_PAD)):
+            btn.setStyleSheet(
+                f"QToolButton#{name} {{"
+                f"  color: {c('text')}; padding: 0 {pad_right}px 0 {_HINT_PAD}px;"
+                "  background: transparent; border: 1px solid transparent; border-radius: 4px;"
+                f"  min-height: {_BTN_HEIGHT - 2}px; font-size: 13px;"
+                "}"
+                f"QToolButton#{name}:hover {{ background: {c('raise')}; }}"
+                f"QToolButton#{name}:checked {{ background: {c('raise')}; }}"
+                + theme.focus_rule(f"QToolButton#{name}", 4)
+            )
         # Esporta: primario con angoli esterni a 4 px, freccia attaccata (1 px di stacco)
         self._export_btn.setStyleSheet(
             "QPushButton {"
@@ -919,7 +959,7 @@ class SubtitleTimeline(QWidget):
         if level == self._toolbar_level:
             return
         self._toolbar_level = level
-        for b in (*self._tb_buttons, self._insp_btn):
+        for b in (*self._tb_buttons, self._insp_btn, self._source_btn):
             b.set_compact(level)
         self._search_box.setFixedWidth(
             _SEARCH_WIDTH if level < 3 else _SEARCH_WIDTH_COMPACT if level < 4
@@ -993,6 +1033,7 @@ class SubtitleTimeline(QWidget):
         self.model.dataModified.connect(self._invalidate_time_index)
         self.model.dataModified.connect(self._schedule_status)
         self.model.dataModified.connect(self.subtitles_changed)
+        self.model.dataModified.connect(self._sync_translation_actions)
         self.undo_stack.cleanChanged.connect(self._schedule_status)
 
         theme.MANAGER.theme_changed.connect(self._on_theme_changed)
@@ -1029,6 +1070,25 @@ class SubtitleTimeline(QWidget):
 
     def get_subtitles(self) -> List[Subtitle]:
         return self.model.subtitles()
+
+    # ---- Traduzione: "Mostra originale" e "Traduci in italiano" ----
+
+    def _sync_translation_actions(self) -> None:
+        """Mostra originale solo se c'è un originale; Traduci se qualcosa non è tradotto."""
+        subs = self.model.subtitles()
+        has_source = any(s.source_text for s in subs)
+        self.act_show_source.setVisible(has_source)
+        self._source_tb_action.setVisible(has_source)
+        self.act_translate.setVisible(bool(subs) and not all(s.source_text for s in subs))
+        self._sync_source_column()
+
+    def _sync_source_column(self) -> None:
+        show = self.act_show_source.isVisible() and self.act_show_source.isChecked()
+        self.view.setColumnHidden(COL_SOURCE, not show)
+
+    def _on_show_source_toggled(self, checked: bool) -> None:
+        QSettings("VideoSRT", "v2").setValue(_SHOW_SOURCE_KEY, bool(checked))
+        self._sync_source_column()
 
     def is_modified(self) -> bool:
         return not self.undo_stack.isClean()

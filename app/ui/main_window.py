@@ -490,6 +490,9 @@ class MainWindow(QMainWindow):
             self._menu_edit, "Elimina selezionati",
             self._on_active(lambda pw: pw.timeline.act_delete.trigger(), editor_only=True),
             "Ctrl+Shift+K")
+        self.act_translate = self._add_action(
+            self._menu_edit, "Traduci in italiano…",
+            self._on_active(lambda pw: pw.timeline.act_translate.trigger(), editor_only=True))
         self._menu_edit.addSeparator()
         self.act_find = self._add_action(
             self._menu_edit, "Trova…",

@@ -451,12 +451,15 @@ def speakers_name(speakers: str) -> str:
     return f"{speakers} voci"
 
 
-def project_summary(subtitle_format: str, speakers: str) -> str:
-    """Come è stato trascritto un progetto ("Film · 2 voci"); "" se non si sa (SRT
-    importato, progetto vecchio)."""
-    if not subtitle_format:
-        return ""
-    return " · ".join(p for p in (format_name(subtitle_format), speakers_name(speakers)) if p)
+def project_summary(subtitle_format: str, speakers: str, source_lang: str = "",
+                    target_lang: str = "") -> str:
+    """Come è stato trascritto un progetto ("Film · 2 voci", "Film · en → it" se
+    tradotto); "" se non si sa (SRT importato, progetto vecchio)."""
+    parts = ([format_name(subtitle_format), speakers_name(speakers)]
+             if subtitle_format else [])
+    if source_lang and target_lang:
+        parts.append(f"{source_lang} → {target_lang}")
+    return " · ".join(p for p in parts if p)
 
 
 # ── Configurazione completa ───────────────────────────────────────────────────

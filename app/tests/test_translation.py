@@ -203,3 +203,8 @@ def test_on_lines_reports_whole_cues_after_each_block():
                    block_size=2, on_lines=lambda first, lines: seen.append((first, lines)))
     # il dialogo è a cavallo dei blocchi: arriva intero con il secondo
     assert seen == [(0, ["t1"]), (1, ["- t2\n- t1", "t2"])]
+
+
+def test_prompt_with_unknown_source_language_says_original_language():
+    prompt = build_prompt(["Hola."], [40], "auto", "it")
+    assert "from the original language to Italian" in prompt

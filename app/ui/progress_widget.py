@@ -624,6 +624,7 @@ class ProgressWidget(QWidget):
         for row in self._phase_rows:
             row.set_detail("")
             row.set_state(_PH_PENDING)
+            row.setVisible(True)
 
     def _advance_phase(self, msg: str):
         """Aggiorna le fasi dal messaggio di stato (solo in avanti, mai errori)."""
@@ -945,6 +946,20 @@ class ProgressWidget(QWidget):
 
     # ---- Traduzione ----
 
+    def prepare_translation(self, source_path: str, summary: str) -> None:
+        """Schermata per una traduzione chiesta dall'editor (nessuna trascrizione prima):
+        si vede solo la fase della traduzione, che ``start_translation`` aggiunge."""
+        self._source_path = source_path
+        self._language = ""
+        self.file_lbl.setText(Path(source_path).name if source_path else "")
+        self.file_lbl.set_full_tooltip(source_path)
+        self.cfg_lbl.setText(summary)
+        self.log.clear()
+        self._reset_phases()
+        for row in self._phase_rows:
+            row.setVisible(False)
+        self._reset_eta()
+
     def start_translation(self, subs: list, *, model_path: Optional[Path],
                           subtitle_format: str, source_lang: str, target_lang: str,
                           glossary=()) -> None:
@@ -960,7 +975,9 @@ class ProgressWidget(QWidget):
         self._phase_rows.append(row)
         row.set_state(_PH_ACTIVE)
         self._phase_idx = len(self._phase_rows) - 1
-        self.cfg_lbl.setText(f"{self.cfg_lbl.full_text()}  ·  {source_lang} → {target_lang}")
+        summary = self.cfg_lbl.full_text()
+        langs = f"{source_lang} → {target_lang}"
+        self.cfg_lbl.setText(f"{summary}  ·  {langs}" if summary else langs)
         self.title_lbl.setText(f"{name}…")
         self._set_note("")
         self.progress.setValue(0)

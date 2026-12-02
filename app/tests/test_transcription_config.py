@@ -1166,3 +1166,10 @@ def test_translation_minutes():
     # 9,6 minuti = 576 s → 120 sottotitoli × 1,7 s = 204 s = 3,4 minuti
     assert translation_minutes(9.6, 1.7) == pytest.approx(3.4)
     assert translation_minutes(0, 1.7) == 0
+
+
+def test_project_summary_with_languages():
+    from core.transcription_config import project_summary
+    assert project_summary("film", "off", "en", "it").endswith("en → it")
+    assert project_summary("film", "off") == project_summary("film", "off", "", "")
+    assert project_summary("", "off", "en", "it") == "en → it"   # SRT importato e tradotto

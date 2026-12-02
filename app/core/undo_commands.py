@@ -379,6 +379,24 @@ class InsertSubtitleCommand(QUndoCommand):
         self.model.remove_subtitle(self.row)
 
 
+class ReplaceSubtitlesCommand(QUndoCommand):
+    """Tutti i sottotitoli sostituiti in un colpo (traduzione dall'editor): un solo passo
+    di annullamento, con la lista intera prima e dopo."""
+
+    def __init__(self, model: SubtitleTableModel, new_subs: list,
+                 text: str = "Traduci in italiano"):
+        super().__init__(text)
+        self.model = model
+        self.old = [replace(s) for s in model.subtitles()]
+        self.new = [replace(s) for s in new_subs]
+
+    def redo(self):
+        self.model.set_subtitles([replace(s) for s in self.new])
+
+    def undo(self):
+        self.model.set_subtitles([replace(s) for s in self.old])
+
+
 class SetSpeakersCommand(QUndoCommand):
     """Cambia chi parla in un sottotitolo (una voce, o due per un dialogo)."""
 

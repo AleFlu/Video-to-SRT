@@ -1026,7 +1026,7 @@ def test_table_header_state_stale_is_ignored(app, monkeypatch, bad):
     monkeypatch.setattr(stl, "QSettings", _FakeSettings, raising=False)
     _FakeSettings.store["subtitle_table_header"] = bad
     tl = stl.SubtitleTimeline()          # non deve sollevare
-    assert tl.view.horizontalHeader().count() == 6
+    assert tl.view.horizontalHeader().count() == 7   # con "Originale" (traduzione)
     tl.deleteLater()
 
 

@@ -209,3 +209,22 @@ def test_insert_remove_and_modified_signal():
     m.remove_subtitle(0)
     assert m.rowCount() == 1 and m.subtitle_at(0).text == "b"
     assert len(n) == 2
+
+
+# ── Colonna "Originale" (progetti tradotti) ───────────────────────────────────
+
+def test_source_column_is_read_only_and_shows_original():
+    from core.subtitle_model import translated
+    from core.subtitle_table_model import COL_SOURCE, COLUMN_HEADERS
+    m = _model(translated(Subtitle(0, 1, "Hi."), "Ciao."))
+    idx = m.index(0, COL_SOURCE)
+    assert COL_SOURCE == 6 and COLUMN_HEADERS[COL_SOURCE] == "Originale"
+    assert m.data(idx) == "Hi."
+    assert not (m.flags(idx) & Qt.ItemIsEditable)
+    assert m.data(m.index(0, COL_TEXT)) == "Ciao."           # le altre colonne non cambiano
+
+
+def test_source_column_is_empty_without_original():
+    from core.subtitle_table_model import COL_SOURCE
+    m = _model(Subtitle(0, 1, "Ciao."))
+    assert m.data(m.index(0, COL_SOURCE)) == ""

@@ -63,6 +63,9 @@ ICON_PATHS: dict[str, str] = {
     "document": "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5",
     "fullscreen": "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
     # timeline grande: monitor in alto, traccia dei sottotitoli larga in basso
+    # traduzione: una "A" e un segno di un'altra scrittura
+    "translate": "M3 5h9M7.5 3v2M5 5c.5 3 3 6 6.5 7.5M10 5c-.5 3-2.5 6-6.5 8M12 21l4.5-10 4.5 10"
+                 "M13.6 17.5h5.8",
     "timeline": "M3 4h18v16H3zM3 12h18M6 16h5M13 16h5",
 }
 

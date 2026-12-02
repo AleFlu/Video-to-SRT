@@ -132,8 +132,9 @@ COL_END   = 2
 COL_DUR   = 3
 COL_CPS   = 4
 COL_TEXT  = 5
+COL_SOURCE = 6   # "Originale": testo prima della traduzione (sola lettura)
 
-COLUMN_HEADERS = ["#", "Inizio", "Fine", "Durata", "CPS", "Testo"]
+COLUMN_HEADERS = ["#", "Inizio", "Fine", "Durata", "CPS", "Testo", "Originale"]
 
 
 class SubtitleTableModel(QAbstractTableModel):
@@ -356,6 +357,8 @@ class SubtitleTableModel(QAbstractTableModel):
                 return "—"
             if col == COL_TEXT:
                 return sub.text
+            if col == COL_SOURCE:
+                return sub.source_text
 
         if role == Qt.TextAlignmentRole:
             if col in (COL_INDEX, COL_START, COL_END, COL_DUR, COL_CPS):

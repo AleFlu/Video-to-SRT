@@ -65,6 +65,10 @@ class TranslationStats:
 
 
 def _name(code: str) -> str:
+    """Nome inglese della lingua; "auto" (lingua dell'originale non nota: SRT importato
+    tradotto con "Automatica") diventa "the original language"."""
+    if code == "auto":
+        return "the original language"
     return LANGUAGE_NAMES.get(code, code)
 
 

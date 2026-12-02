@@ -29,7 +29,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QLockFile, QSettings, QTimer, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QFileDialog,
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QFileDialog, QInputDialog,
 )
 
 import platform_support
@@ -40,6 +40,7 @@ from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, projec
 from core.translation_models import (
     CUSTOM_PATH_SETTINGS_KEY, MODEL as TRANSLATION_MODEL, cached_path, enough_space,
     llama_unavailable_reason, resolve_model)
+from core.undo_commands import ReplaceSubtitlesCommand
 from core.whisper_models import hub_cache_dir
 from core.v2srt_io import load_project, is_v2srt, save_project, EXTENSION as V2SRT_EXT
 from core import subtitle_render
@@ -189,6 +190,7 @@ class ProjectWidget(QWidget):
         self._main_stack.addWidget(self.export_tab)    # tab 2
 
         # ── Stato iniziale ───────────────────────────────────────────────────
+        self._translation_from_editor = False   # traduzione chiesta dall'editor in corso
         self.home.set_deps_status(ffmpeg_ok, model_ok)
         self._go_drop()
         self.tab_bar.set_current(_TAB_TRANSCRIPTION)
@@ -227,6 +229,7 @@ class ProjectWidget(QWidget):
         )
         self.editor_tab.import_requested.connect(self.open_path)
         self.workspace.import_requested.connect(self.open_path)
+        self.workspace.timeline.translate_requested.connect(self._on_translate_requested)
 
         self.workspace.subtitles_changed.connect(self._on_subtitles_changed)
         self.workspace.export_requested.connect(self.do_export)
@@ -447,9 +450,7 @@ class ProjectWidget(QWidget):
             target_lang=config.target_language, glossary=config.decoding.glossary)
         return True
 
-    def _on_translation_done(self, subs: list) -> None:
-        segments, source_path = self._translation_source
-        self._show_transcribed([s.to_dict() for s in subs], source_path)
+    def _set_translation_fields(self) -> None:
         source_lang, target_lang = self._translation_langs
         model = (self.progress.translation_model_path() or self._translation_model
                  or cached_path())
@@ -457,15 +458,101 @@ class ProjectWidget(QWidget):
         self.project.target_language = target_lang
         self.project.translation_model = Path(model).stem if model else str(
             TRANSLATION_MODEL["key"])
+
+    def _on_translation_done(self, subs: list) -> None:
+        if self._translation_from_editor:
+            self._finish_editor_translation(subs)
+            return
+        segments, source_path = self._translation_source
+        self._show_transcribed([s.to_dict() for s in subs], source_path)
+        self._set_translation_fields()
         self._refresh_project_info()
         self._write_autosave_now()
         self.status_text.emit(f"{len(subs)} sottotitoli · Traduzione completata")
 
     def _on_translation_stopped(self, reason: str) -> None:
-        """Traduzione annullata o fallita: si apre il progetto trascritto, mai vuoto."""
-        segments, source_path = self._translation_source
-        self._show_transcribed(segments, source_path)
+        """Traduzione annullata o fallita: si apre il progetto trascritto, mai vuoto
+        (dall'editor: si torna all'editor com'era)."""
+        if self._translation_from_editor:
+            self._translation_from_editor = False
+            self._back_to_editor()
+        else:
+            segments, source_path = self._translation_source
+            self._show_transcribed(segments, source_path)
         self.status_text.emit(f"Traduzione non fatta: {reason}")
+
+    # ── Traduzione chiesta dall'editor (SRT importato, progetto non tradotto) ──
+
+    _SOURCE_CHOICES = (("Automatica", "auto"), ("Inglese", "en"), ("Spagnolo", "es"),
+                       ("Francese", "fr"), ("Tedesco", "de"))
+
+    def _ask_source_language(self) -> str:
+        """Lingua dell'originale di un SRT importato; "" se si annulla."""
+        labels = [label for label, _ in self._SOURCE_CHOICES]
+        label, ok = QInputDialog.getItem(self, "Traduci in italiano",
+                                         "Lingua dei sottotitoli originali:", labels, 0, False)
+        if not ok:
+            return ""
+        return dict(self._SOURCE_CHOICES).get(label, "")
+
+    def _on_translate_requested(self) -> None:
+        """"Traduci in italiano" dall'editor: la schermata di avanzamento blocca l'editor
+        e alla fine i sottotitoli tradotti entrano con un solo passo di annullamento."""
+        if self.progress.is_running():
+            return
+        subs = list(self.workspace.get_subtitles())
+        if not subs:
+            return
+        if all(s.source_text for s in subs):
+            self.status_text.emit("I sottotitoli sono già tradotti")
+            return
+        reason = llama_unavailable_reason()
+        if reason:
+            QMessageBox.warning(self, "Traduzione non disponibile",
+                                f"Traduzione non fatta: {reason}.")
+            return
+        source = self.project.source_language or self._ask_source_language()
+        if not source:
+            return
+        target = "it"
+        config = TranscriptionConfig(
+            language=AUTO_LANGUAGE if source == "auto" else source, target_language=target)
+        if not self._confirm_translation_download(config):
+            self.status_text.emit(f"Traduzione non fatta: {self._translation_declined}")
+            return
+        self._translation_from_editor = True
+        self._translation_langs = (source, target)
+        self._trans_index_before = self._trans_stack.currentIndex()
+        self._lock_tabs()
+        self.tab_bar.set_current(_TAB_TRANSCRIPTION)
+        self._main_stack.setCurrentIndex(_TAB_TRANSCRIPTION)
+        self.progress.prepare_translation(
+            self._source_path or "",
+            project_summary(self.project.subtitle_format, self.project.speakers_setting))
+        self._go_progress()
+        self.status_text.emit("Traduzione in corso…")
+        self.progress.start_translation(
+            subs, model_path=self._translation_model,
+            subtitle_format=self.project.subtitle_format or "film", source_lang=source,
+            target_lang=target, glossary=self.home.current_config().decoding.glossary)
+
+    def _finish_editor_translation(self, subs: list) -> None:
+        self._translation_from_editor = False
+        tl = self.workspace.timeline
+        tl.undo_stack.push(ReplaceSubtitlesCommand(tl.model, subs))
+        self._set_translation_fields()
+        self._editor_subtitles()                 # il progetto si allinea all'editor
+        self._back_to_editor()
+        self._write_autosave_now()
+        self.status_text.emit(f"{len(subs)} sottotitoli · Traduzione completata")
+
+    def _back_to_editor(self) -> None:
+        self._trans_stack.setCurrentIndex(getattr(self, "_trans_index_before", _TRANS_DROP))
+        self._unlock_tabs()
+        self.tab_bar.set_current(_TAB_EDITOR)
+        self._main_stack.setCurrentIndex(_TAB_EDITOR)
+        self._refresh_project_info()
+        self._refresh_editor_badge()
 
     def _write_autosave_now(self) -> None:
         """Autosave subito (fra trascrizione e traduzione passano minuti)."""
@@ -577,9 +664,14 @@ class ProjectWidget(QWidget):
         self._refresh_project_info()
 
     def _refresh_project_info(self) -> None:
-        """Nell'editor: come è stato trascritto il progetto (formato e voci)."""
+        """Nell'editor: come è stato trascritto il progetto (formato e voci) e, se
+        tradotto, "en → it" (solo finché c'è un originale: annullata la traduzione sparisce)."""
+        subs = self.workspace.get_subtitles() or self.project.subtitles
+        translated = any(s.source_text for s in subs)
         self.workspace.timeline.set_project_info(project_summary(
-            self.project.subtitle_format, self.project.speakers_setting))
+            self.project.subtitle_format, self.project.speakers_setting,
+            self.project.source_language if translated else "",
+            self.project.target_language if translated else ""))
 
     def _set_caption_style(self, key: str) -> None:
         """Stile dei sottotitoli sul video del progetto: anteprima, tab Esportazione e video
@@ -840,6 +932,7 @@ class ProjectWidget(QWidget):
         self.modified_changed.emit(mod)
         self._refresh_editor_badge()
         self._refresh_modified_badge()
+        self._refresh_project_info()     # "en → it" sparisce se la traduzione è annullata
         # Aggiorna export tab in tempo reale se già visibile
         if self.tab_bar.current() == _TAB_EXPORT:
             self._refresh_export_tab()
