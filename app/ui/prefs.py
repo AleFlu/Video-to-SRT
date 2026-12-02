@@ -66,7 +66,9 @@ def read_config(settings, default_model: Optional[str] = None
     versione più recente) si usano i predefiniti, senza eccezioni, col modello
     ``default_model`` se indicato (il consigliato per il computer): lingua del video
     "Automatica" e sottotitoli in italiano. Una configurazione salvata prima della
-    traduzione (senza ``target_language``) prende l'italiano e tiene la sua lingua.
+    traduzione (senza ``target_language``) dà lo stesso risultato di prima: italiano →
+    sottotitoli in italiano, un'altra lingua (o il rilevamento) → sottotitoli nella
+    lingua del video, senza traduzione.
     """
     default = default_config(default_model)
     raw = settings.value(CONFIG_KEY, "")
@@ -75,7 +77,8 @@ def read_config(settings, default_model: Optional[str] = None
     try:
         config = TranscriptionConfig.from_json(raw)
         if "target_language" not in json.loads(raw).get("transcription", {}):
-            config = replace(config, target_language=FIRST_RUN_TARGET)
+            config = replace(config, target_language=(
+                FIRST_RUN_TARGET if config.language == FIRST_RUN_TARGET else ""))
     except (ValueError, AttributeError) as e:
         log.warning("Configurazione salvata non valida, uso i predefiniti: %s", e)
         return default, ""

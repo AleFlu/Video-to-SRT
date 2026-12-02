@@ -258,3 +258,23 @@ def test_translation_speed_is_saved_for_the_home_estimate(project, fakes):
     fakes.run_all(project)
     assert float(QSettings("VideoSRT", "v2").value(key)) >= 0
     assert project.home._translate_secs_per_cue() > 0     # la Home legge la stessa chiave
+
+
+def test_transcription_only_with_automatic_is_remembered(project, fakes, monkeypatch):
+    # Revisione finale: con "Automatica → Italiano" (i predefiniti) chi trascrive video
+    # italiani riceveva la domanda dei 4,6 GB a ogni Avvia
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "resolve_model", lambda custom="": None)
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or 0)
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao."}], "it")
+    _start(project, fakes.tmp, "auto", "it")
+    fakes.run_all(project)
+    assert len(asked) == 1                                    # "Solo trascrizione"
+    _start(project, fakes.tmp, "auto", "it")
+    fakes.run_all(project)
+    assert len(asked) == 1                                    # non si richiede più
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")                    # lingua straniera scelta a mano
+    fakes.run_all(project)
+    assert len(asked) == 2                                    # lì si chiede ancora

@@ -83,11 +83,17 @@ def test_llama_missing_shows_reason_only_when_languages_differ(monkeypatch, tmp_
     home.apply_config(TranscriptionConfig(language="it", target_language="it"))
     QApplication.processEvents()
     assert not home._translate_hint.isVisible()
+    # Revisione finale: con i predefiniti (Automatica → Italiano) su Windows/Intel la riga
+    # restava sempre; con Automatica non si sa ancora se servirà tradurre
+    home.apply_config(TranscriptionConfig(language="auto", target_language="it"))
+    QApplication.processEvents()
+    assert not home._translate_hint.isVisible()
     home.close()
 
 
 def test_estimate_adds_translation_when_languages_differ(home, monkeypatch, tmp_path):
     import ui.home_widget as hw
+    monkeypatch.setattr(hw, "llama_unavailable_reason", lambda: "")
     monkeypatch.setattr(hw, "_media_minutes", lambda path: 10.0, raising=False)
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"x" * 10)
@@ -98,3 +104,19 @@ def test_estimate_adds_translation_when_languages_differ(home, monkeypatch, tmp_
     home.apply_config(TranscriptionConfig(language="en", target_language="it"))
     home._update_estimate()
     assert home._estimate_lbl.text() != same and "min" in home._estimate_lbl.text()
+
+
+def test_estimate_without_llama_adds_no_translation(home, monkeypatch, tmp_path):
+    import ui.home_widget as hw
+    monkeypatch.setattr(hw, "_media_minutes", lambda path: 10.0, raising=False)
+    monkeypatch.setattr(hw, "llama_unavailable_reason",
+                        lambda: "llama-cpp-python non installato")
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x" * 10)
+    from core.transcription_config import TranscriptionConfig
+    home.apply_config(TranscriptionConfig(language="it", target_language="it"))
+    home._on_file_selected(str(clip))
+    same = home._estimate_lbl.text()
+    home.apply_config(TranscriptionConfig(language="en", target_language="it"))
+    home._update_estimate()
+    assert home._estimate_lbl.text() == same          # la traduzione non si farà

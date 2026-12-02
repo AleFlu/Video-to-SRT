@@ -1074,12 +1074,13 @@ class SubtitleTimeline(QWidget):
     # ---- Traduzione: "Mostra originale" e "Traduci in italiano" ----
 
     def _sync_translation_actions(self) -> None:
-        """Mostra originale solo se c'è un originale; Traduci se qualcosa non è tradotto."""
+        """Mostra originale solo se c'è un originale; Traduci solo se nulla è tradotto (un
+        sottotitolo senza originale in un progetto tradotto è già italiano: "Dividi")."""
         subs = self.model.subtitles()
         has_source = any(s.source_text for s in subs)
         self.act_show_source.setVisible(has_source)
         self._source_tb_action.setVisible(has_source)
-        self.act_translate.setVisible(bool(subs) and not all(s.source_text for s in subs))
+        self.act_translate.setVisible(bool(subs) and not has_source)
         self._sync_source_column()
 
     def _sync_source_column(self) -> None:

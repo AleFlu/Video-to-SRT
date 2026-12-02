@@ -63,9 +63,11 @@ def test_translate_action_visibility(timeline):
     assert timeline.act_translate.isVisible()
     timeline.load_subtitles([translated(Subtitle(0, 1, "Hi."), "Ciao.")])
     assert not timeline.act_translate.isVisible()
+    # tradotto in parte (es. la seconda metà di un "Dividi", che non ha originale): il
+    # testo senza originale è già italiano, ritradurlo lo rovinerebbe
     timeline.load_subtitles([translated(Subtitle(0, 1, "Hi."), "Ciao."),
-                             Subtitle(1, 2, "Bye.")])       # tradotto solo in parte
-    assert timeline.act_translate.isVisible()
+                             Subtitle(1, 2, "a tutti.")])
+    assert not timeline.act_translate.isVisible()
 
 
 def test_translate_action_emits_request(timeline):
@@ -186,3 +188,31 @@ def test_translate_cancelled_returns_to_editor_unchanged(project, monkeypatch):
     assert [s.text for s in tl.get_subtitles()] == ["Hi.", "Bye."]
     assert tl.undo_stack.count() == 0
     assert pw.is_editor_current()
+
+
+def test_translate_from_menu_on_partly_translated_project_changes_nothing(project,
+                                                                          monkeypatch):
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: ("Inglese", True)))
+    pw = project.pw
+    tl = pw.workspace.timeline
+    tl.load_subtitles([translated(Subtitle(0, 1, "Hi."), "Ciao."), Subtitle(1, 2, "a tutti.")])
+    statuses = []
+    pw.status_text.connect(statuses.append)
+    tl.act_translate.trigger()                 # dal menu Modifica: l'azione scatta lo stesso
+    project.run_all()
+    assert _FakeTranslation.started == []
+    assert [s.text for s in tl.get_subtitles()] == ["Ciao.", "a tutti."]
+    assert any("già tradott" in s for s in statuses)
+
+
+def test_translate_from_editor_releases_whisper_first(project, monkeypatch):
+    import engine
+    released = []
+    monkeypatch.setattr(engine, "release_model", lambda: released.append(True))
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: ("Inglese", True)))
+    project.pw.workspace.timeline.act_translate.trigger()
+    project.run_all()
+    assert released == [True]
+    assert _FakeTranslation.started

@@ -1217,7 +1217,11 @@ class HomeWidget(QWidget):
             return float(TRANSLATION_MODEL["secs_per_cue"])
 
     def _on_languages_changed(self, *_):
-        reason = llama_unavailable_reason() if self._languages_differ() else ""
+        # Con "Automatica" non si sa ancora se servirà tradurre: niente avviso (con i
+        # predefiniti resterebbe sempre, dove llama-cpp-python non c'è)
+        explicit = self.lang_combo.currentData() != AUTO_LANGUAGE
+        reason = (llama_unavailable_reason()
+                  if explicit and self._languages_differ() else "")
         self._translate_hint.setText(f"Traduzione non disponibile: {reason}" if reason else "")
         self._translate_hint.setVisible(bool(reason))
         self._settings_rows.refresh_min_height()
@@ -1240,7 +1244,7 @@ class HomeWidget(QWidget):
             mins = max(1, int(size_mb * factor / 100 * 1.5))
             srt_kb = max(1, int(size_mb * 0.05))
             low, high = mins, mins * 2
-            if self._languages_differ():
+            if self._languages_differ() and not llama_unavailable_reason():
                 extra = math.ceil(translation_minutes(_media_minutes(self._source_path),
                                                       self._translate_secs_per_cue()))
                 # Con "Automatica" la traduzione serve solo se il video non è in italiano

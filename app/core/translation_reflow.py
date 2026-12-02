@@ -70,11 +70,32 @@ def _synthetic_words(text: str, start: float, end: float) -> List[Word]:
     return words
 
 
+def _whole_sentence(sources: Sequence[Subtitle]) -> Subtitle:
+    """L'originale dell'intera frase (testo, parole, incerte), come un sottotitolo non
+    tradotto. Pezzi consecutivi con lo stesso originale (frase già tradotta) contano una
+    volta sola."""
+    texts: List[str] = []
+    words: list = []
+    uncertain: list = []
+    for s in sources:
+        text = s.source_text or s.text
+        if texts and texts[-1] == " ".join(text.split()):
+            continue
+        texts.append(" ".join(text.split()))
+        words.extend(s.source_words or s.words)
+        uncertain.extend(s.source_uncertain or s.uncertain)
+    return replace(sources[0], text=" ".join(texts), words=tuple(words),
+                   uncertain=tuple(uncertain), source_text="", source_words=(),
+                   source_uncertain=())
+
+
 def reflow(sources: Sequence[Subtitle], text: str, rules: LayoutRules) -> List[Subtitle]:
     """Il testo tradotto di una frase ridiviso in sottotitoli dentro l'intervallo dei suoi
-    originali ``sources``. Ognuno porta l'originale del sottotitolo più vicino nel tempo
-    (``translated``), le voci del primo e nessuna parola con i tempi."""
+    originali ``sources``. Ognuno porta l'originale della frase intera (così "Mostra
+    originale" e una nuova traduzione non perdono nulla), le voci del primo e nessuna
+    parola con i tempi."""
     t0, t1 = sources[0].start, sources[-1].end
+    whole = _whole_sentence(sources)
     words = _synthetic_words(text, t0, t1)
     if not words:
         return []
@@ -85,8 +106,6 @@ def reflow(sources: Sequence[Subtitle], text: str, rules: LayoutRules) -> List[S
         b = min(t1, float(piece["end"]))
         if b <= a:
             b = min(t1, a + 0.001)
-        mid = (a + b) / 2
-        origin = min(sources, key=lambda s: abs((s.start + s.end) / 2 - mid))
-        sub = translated(origin, wrap_lines(str(piece["text"]), rules))
+        sub = translated(whole, wrap_lines(str(piece["text"]), rules))
         out.append(replace(sub, start=a, end=b, speakers=sources[0].speakers))
     return out

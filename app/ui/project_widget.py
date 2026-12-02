@@ -113,6 +113,9 @@ _TRANS_PROGRESS = 1
 _TRANS_RESULT   = 2
 
 # Indici tab interna
+# "Solo trascrizione" scelto con lingua del video Automatica: la domanda non si ripete
+_DECLINED_AUTO_KEY = "translation/declined_automatic"
+
 _TAB_TRANSCRIPTION = 0
 _TAB_EDITOR        = 1
 _TAB_EXPORT        = 2
@@ -364,6 +367,12 @@ class ProjectWidget(QWidget):
         if path is not None:
             self._translation_model = path
             return True
+        automatic = config.language == AUTO_LANGUAGE
+        if automatic and settings.value(_DECLINED_AUTO_KEY, False, type=bool):
+            # "Solo trascrizione" già scelto con Automatica: non si richiede a ogni Avvia
+            # (con una lingua straniera scelta a mano sì)
+            self._translation_declined = "modello di traduzione non scaricato"
+            return False
         answer = self._ask_translation_download(config)
         if answer == "file":
             chosen, _ = QFileDialog.getOpenFileName(
@@ -385,6 +394,8 @@ class ProjectWidget(QWidget):
                 return False
             self._translation_download = True
             return True
+        if automatic:
+            settings.setValue(_DECLINED_AUTO_KEY, True)
         self._translation_declined = "modello di traduzione non scaricato"
         return False
 
@@ -503,7 +514,8 @@ class ProjectWidget(QWidget):
         subs = list(self.workspace.get_subtitles())
         if not subs:
             return
-        if all(s.source_text for s in subs):
+        if any(s.source_text for s in subs):
+            # tradotto, anche solo in parte: i pezzi senza originale sono già italiani
             self.status_text.emit("I sottotitoli sono già tradotti")
             return
         reason = llama_unavailable_reason()
@@ -531,6 +543,8 @@ class ProjectWidget(QWidget):
             project_summary(self.project.subtitle_format, self.project.speakers_setting))
         self._go_progress()
         self.status_text.emit("Traduzione in corso…")
+        import engine
+        engine.release_model()          # un solo modello in memoria (Whisper precaricato)
         self.progress.start_translation(
             subs, model_path=self._translation_model,
             subtitle_format=self.project.subtitle_format or "film", source_lang=source,

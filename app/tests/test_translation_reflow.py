@@ -50,8 +50,37 @@ def test_reflow_dynamic_makes_short_blocks():
     assert out[0].start == 0.0 and out[-1].end <= 3.0
 
 
-def test_reflow_takes_source_from_nearest_original_and_speakers_from_first():
+def test_reflow_keeps_the_whole_original_sentence_and_speakers_from_first():
     src = [_cue(0.0, 2.0, "First part", ("1",)), _cue(2.0, 4.0, "second part", ("1",))]
     out = reflow(src, "prima parte della frase e poi la seconda parte", DYN)
-    assert out[0].source_text == "First part" and out[-1].source_text == "second part"
+    assert len(out) > 1
+    assert all(s.source_text == "First part second part" for s in out)
     assert all(s.speakers == ("1",) for s in out)
+
+
+def test_reflow_loses_no_original_text_when_pieces_are_fewer():
+    # Revisione finale: 6 originali → 2 pezzi tradotti; prima metà del testo originale
+    # spariva (ogni pezzo prendeva solo l'originale del sottotitolo più vicino)
+    words = ["we are", "going to", "the beach", "with all", "our friends", "today."]
+    src = [_cue(i * 0.5, (i + 1) * 0.5, w) for i, w in enumerate(words)]
+    for rules in (DYN, REEL):
+        out = reflow(src, "andiamo al mare con tutti gli amici oggi.", rules)
+        kept = []
+        for s in out:
+            if not kept or kept[-1] != s.source_text:
+                kept.append(s.source_text)
+        assert " ".join(kept) == " ".join(words)
+
+
+def test_reflow_of_an_already_translated_sentence_keeps_its_original_once():
+    from core.subtitle_model import translated
+    src = [translated(_cue(0.0, 2.0, "x"), "Ciao a tutti"),
+           translated(_cue(2.0, 4.0, "x"), "di nuovo")]
+    src = [replace_source(s, "Hello everyone again") for s in src]
+    out = reflow(src, "Ciao di nuovo a tutti", REEL)
+    assert all(s.source_text == "Hello everyone again" for s in out)
+
+
+def replace_source(sub, text):
+    from dataclasses import replace
+    return replace(sub, source_text=text)

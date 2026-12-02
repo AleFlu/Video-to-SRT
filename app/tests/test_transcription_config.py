@@ -1173,3 +1173,19 @@ def test_project_summary_with_languages():
     assert project_summary("film", "off", "en", "it").endswith("en → it")
     assert project_summary("film", "off") == project_summary("film", "off", "", "")
     assert project_summary("", "off", "en", "it") == "en → it"   # SRT importato e tradotto
+
+
+@pytest.mark.parametrize("saved_lang, expected_target", [
+    ("it", "it"), ("en", ""), ("auto", "")])
+def test_saved_config_from_before_translation_keeps_its_result(saved_lang,
+                                                               expected_target):
+    # Revisione finale: chi aveva salvato "Inglese" (o il rilevamento automatico) per avere
+    # sottotitoli in inglese si ritrovava la traduzione in italiano
+    from ui.prefs import CONFIG_KEY, read_config
+    old = json.loads(TranscriptionConfig(language=saved_lang).to_json())
+    old["transcription"].pop("target_language")
+    s = _FakeSettings()
+    s.setValue(CONFIG_KEY, json.dumps(old))
+    config, _ = read_config(s)
+    assert config.language == saved_lang
+    assert config.target_language == expected_target
