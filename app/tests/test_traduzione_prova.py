@@ -48,6 +48,15 @@ def test_gemma_turn_format():
         "<start_of_turn>user\nciao<end_of_turn>\n<start_of_turn>model\n"
 
 
+def test_gemma4_turn_format_from_file_name():
+    from pathlib import Path
+
+    import traduzione_prova as tp
+    assert tp.turn_for(Path("gemma-4-E4B-it-Q4_0.gguf"))("ciao") == \
+        "<|turn>user\nciao<turn|>\n<|turn>model\n"
+    assert tp.turn_for(Path("gemma-3-4b-it-Q4_K_M.gguf")) is gemma_turn
+
+
 def test_run_with_fake_model_writes_dynamic_srt(tmp_path, monkeypatch):
     """Giro completo con trascrizione in cache e modello finto: niente Whisper né llama."""
     import json

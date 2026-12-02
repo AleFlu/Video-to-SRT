@@ -75,6 +75,16 @@ def gemma_turn(prompt: str) -> str:
     return f"<start_of_turn>user\n{prompt}<end_of_turn>\n<start_of_turn>model\n"
 
 
+def gemma4_turn(prompt: str) -> str:
+    """Il prompt nel formato di conversazione di Gemma 4 (ragionamento spento)."""
+    return f"<|turn>user\n{prompt}<turn|>\n<|turn>model\n"
+
+
+def turn_for(model: Path) -> Callable[[str], str]:
+    """Il formato dei turni giusto per il file del modello, dal nome."""
+    return gemma4_turn if "gemma-4" in model.name.lower() else gemma_turn
+
+
 def split_by_words(text: str, start: float, end: float,
                    max_words: int = 3) -> List[Tuple[float, float, str]]:
     """Rispezza un sottotitolo tradotto in blocchi di ``max_words`` parole (reel Dinamico),
@@ -138,9 +148,10 @@ def load_model(path: Path) -> Callable[[str], str]:
     from llama_cpp import Llama
 
     llm = Llama(model_path=str(path), n_gpu_layers=-1, n_ctx=4096, verbose=False)
+    turn = turn_for(path)
 
     def complete(prompt: str) -> str:
-        out = llm.create_completion(gemma_turn(prompt), temperature=0, max_tokens=1024)
+        out = llm.create_completion(turn(prompt), temperature=0, max_tokens=1024)
         return out["choices"][0]["text"]
 
     return complete
