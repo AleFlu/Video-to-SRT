@@ -11,8 +11,10 @@ dentro le funzioni.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -34,17 +36,33 @@ MODEL: Dict[str, Union[str, int, float]] = {
 # Margine sullo spazio libero oltre la dimensione del file
 SPACE_MARGIN = 1.10
 
+# Secondi di audio per sottotitolo, in media (film, fase 0): per stimare quanti
+# sottotitoli ci saranno da tradurre
+SECS_PER_SUBTITLE = 4.8
+
 __all__ = ["MODEL", "DownloadCancelled", "llama_unavailable_reason", "cached_path",
-           "resolve_model", "free_bytes", "enough_space", "download"]
+           "resolve_model", "free_bytes", "enough_space", "download", "translation_minutes"]
+
+
+def translation_minutes(audio_minutes: float, secs_per_cue: float) -> float:
+    """Minuti stimati per tradurre ``audio_minutes`` di audio: un sottotitolo ogni
+    ``SECS_PER_SUBTITLE`` secondi, ``secs_per_cue`` secondi ciascuno."""
+    cues = round(max(0.0, audio_minutes) * 60 / SECS_PER_SUBTITLE)
+    return cues * secs_per_cue / 60
 
 
 def llama_unavailable_reason() -> str:
-    """Stringa vuota se llama.cpp si può usare, altrimenti il motivo in italiano."""
+    """Stringa vuota se llama.cpp si può usare, altrimenti il motivo in italiano. Cerca
+    il pacchetto senza importarlo: la Home lo chiede a ogni cambio di lingua e caricare
+    la libreria (Metal) costerebbe tempo e memoria."""
+    missing = "llama-cpp-python non installato"
+    if "llama_cpp" in sys.modules:
+        return "" if sys.modules["llama_cpp"] is not None else missing
     try:
-        import llama_cpp  # noqa: F401
-    except ImportError:
-        return "llama-cpp-python non installato"
-    return ""
+        found = importlib.util.find_spec("llama_cpp") is not None
+    except (ImportError, ValueError):
+        found = False
+    return "" if found else missing
 
 
 def _repo_dir() -> Path:

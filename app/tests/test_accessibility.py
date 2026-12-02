@@ -204,6 +204,13 @@ def test_tab_order_home(win):
     pw = _show(win, 1, None)
     names = [_label(w) for w in _tab_walk(_first_tab(win))]
     assert pw.home.drop.accessibleName() in names
+    assert "Altre impostazioni" in names
+    assert not any(n.startswith("Filtro VAD") for n in names)    # riquadro chiuso
+    pw.home._more_box.set_open(True)
+    QApplication.processEvents()
+    names = [_label(w) for w in _tab_walk(_first_tab(win))]
+    _assert_order(names, ["Lingua del video", "Lingua dei sottotitoli", "Altre impostazioni",
+                          "Modello Whisper"])
     assert any(n.startswith("Filtro VAD") for n in names)
 
 

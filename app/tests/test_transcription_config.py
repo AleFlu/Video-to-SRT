@@ -564,13 +564,14 @@ def test_prefs_roundtrip_and_bad_values():
     from ui.prefs import CONFIG_KEY, read_config, write_config
     s = _FakeSettings()
     s.store = {}
-    assert read_config(s) == (TranscriptionConfig(), "")
+    first_run = TranscriptionConfig(language="auto", target_language="it")
+    assert read_config(s) == (first_run, "")
     write_config(s, _custom_config(), "podcast")
     assert read_config(s) == (_custom_config(), "podcast")
     future = dict(TranscriptionConfig().to_dict(), version=CONFIG_VERSION + 1)
     for bad in ("{rotto", json.dumps(future), 42, ["a"]):
         s.store[CONFIG_KEY] = bad
-        assert read_config(s) == (TranscriptionConfig(), "")
+        assert read_config(s) == (first_run, "")
 
 
 # ── Schermata iniziale e menu File ────────────────────────────────────────────
@@ -609,10 +610,11 @@ def window(ui_env):
 
 def test_home_defaults_and_settings_keys_unchanged(ui_env):
     from ui.home_widget import HomeWidget
+    from ui.prefs import default_config
     home = HomeWidget()
-    assert home.current_config() == TranscriptionConfig()
+    assert home.current_config() == default_config()
     assert home._config_lbl.full_text() == "Parametri predefiniti"
-    assert home._get_settings() == {"model_size": "large-v3", "language": "it",
+    assert home._get_settings() == {"model_size": "large-v3", "language": "auto",
                                     "vad_filter": True, "denoise": True,
                                     "high_accuracy": False, "beam_size": 5}
 
@@ -744,16 +746,17 @@ def test_engine_light_punctuation_only_for_reels():
 
 def test_home_format_menu_sets_preset(ui_env):
     from ui.home_widget import HomeWidget
+    from ui.prefs import default_config
     home = HomeWidget()
     assert home.format_picker.current_format() == "film"
-    assert home.current_config() == TranscriptionConfig()
+    assert home.current_config() == default_config()
     home.format_picker.reel_btn.click()
     r = home.current_config().readability
     assert (r.subtitle_format, r.max_lines, r.max_chars_per_line) == ("reel", 1, 32)
     # è un controllo della Home, non un parametro avanzato: l'intestazione non cambia
     assert home._config_lbl.full_text() == "Parametri predefiniti"
     home.format_picker.film_btn.click()
-    assert home.current_config() == TranscriptionConfig()
+    assert home.current_config() == default_config()
 
 
 def test_home_format_follows_config_and_keeps_custom_limits(ui_env):
@@ -791,7 +794,8 @@ def test_home_format_buttons_and_dynamic_switch(ui_env):
     assert home.current_config().readability.max_words == 3
     picker.film_btn.click()
     assert picker.dynamic_toggle.isHidden()
-    assert home.current_config() == TranscriptionConfig()
+    from ui.prefs import default_config
+    assert home.current_config() == default_config()
     assert seen == ["reel", "dinamico", "film"]
     # un progetto dinamico riapre REEL con l'interruttore acceso
     picker.set_format("dinamico")
@@ -808,6 +812,7 @@ def test_home_settings_never_scroll_and_never_overlap(window, qapp):
     modello non tocca la riga sotto e il pulsante Avvia sta sotto l'ultima riga."""
     from PySide6.QtCore import Qt
     home = window._active().home
+    home._more_box.set_open(True)                 # anche con "Altre impostazioni" aperte
     window._available_height = lambda: 2000       # schermo abbastanza alto
     window._fit_min_height()
     window.show()
@@ -1004,7 +1009,8 @@ def test_import_invalid_file_warns_and_changes_nothing(window, ui_env, tmp_path)
         assert window.import_config_file(path) is False
     assert len(ui_env.warnings) == 3
     assert "più recente" in ui_env.warnings[1][2]
-    assert window._active().home.current_config() == TranscriptionConfig()
+    from ui.prefs import default_config
+    assert window._active().home.current_config() == default_config()
     assert ui_env.store == {} or "transcription_config" not in ui_env.store
 
 
@@ -1034,7 +1040,8 @@ def test_reset_restores_defaults_after_confirmation(window, ui_env, tmp_path, mo
     monkeypatch.setattr(window, "_confirm_reset_config", lambda: True)
     window._reset_config()
     home = window._active().home
-    assert home.current_config() == TranscriptionConfig() and home.config_name() == ""
+    from ui.prefs import default_config
+    assert home.current_config() == default_config() and home.config_name() == ""
     assert home._config_lbl.full_text() == "Parametri predefiniti"
     assert active_readability() == ReadabilityLimits()
 
@@ -1116,3 +1123,46 @@ def test_italian_prompt_is_an_example_not_instructions():
     for sample in ("?", "c'è", "un'altra", "Sì", "È", "Google", "deploy", "social media"):
         assert sample in ITALIAN_PROMPT
     assert len(ITALIAN_PROMPT) < 400
+
+
+# ── Lingua dei sottotitoli (traduzione) ───────────────────────────────────────
+
+def test_target_language_roundtrip_and_old_files():
+    c = TranscriptionConfig(target_language="it")
+    assert TranscriptionConfig.from_json(c.to_json()).target_language == "it"
+    old = json.loads(TranscriptionConfig().to_json())
+    old["transcription"].pop("target_language")
+    assert TranscriptionConfig.from_dict(old).target_language == ""
+    with pytest.raises(ValueError):
+        TranscriptionConfig(target_language="italiano")
+
+
+@pytest.mark.parametrize("lang, target, detected, expected", [
+    ("en", "it", None, True), ("it", "it", None, False), ("auto", "it", "it", False),
+    ("auto", "it", "en", True), ("auto", "it", None, False), ("en", "", None, False),
+])
+def test_needs_translation(lang, target, detected, expected):
+    assert TranscriptionConfig(language=lang, target_language=target) \
+        .needs_translation(detected) is expected
+
+
+def test_prefs_first_run_and_update():
+    from ui.prefs import CONFIG_KEY, read_config
+    s = _FakeSettings()
+    s.store = {}
+    c, _ = read_config(s)
+    assert (c.language, c.target_language) == ("auto", "it")
+    old = TranscriptionConfig(language="it").to_dict()
+    old["transcription"].pop("target_language")
+    s.store[CONFIG_KEY] = json.dumps(old)
+    c, _ = read_config(s)
+    assert (c.language, c.target_language) == ("it", "it")
+    s.store[CONFIG_KEY] = TranscriptionConfig(language="en", target_language="").to_json()
+    assert read_config(s)[0].target_language == ""          # "Come il video" resta
+
+
+def test_translation_minutes():
+    from core.translation_models import translation_minutes
+    # 9,6 minuti = 576 s → 120 sottotitoli × 1,7 s = 204 s = 3,4 minuti
+    assert translation_minutes(9.6, 1.7) == pytest.approx(3.4)
+    assert translation_minutes(0, 1.7) == 0

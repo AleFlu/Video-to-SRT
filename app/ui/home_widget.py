@@ -28,11 +28,12 @@ Segnali:
 """
 
 from __future__ import annotations
+import math
 import os
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QPoint, QRectF, Qt, Signal, QSettings
+from PySide6.QtCore import QDir, QPoint, QRectF, Qt, QTimer, Signal, QSettings
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
@@ -45,7 +46,9 @@ from core.constants import (
     SUPPORTED_AUDIO_EXTS, SUPPORTED_MEDIA_EXTS, SUPPORTED_SUBTITLE_EXTS,
 )
 from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, parse_glossary
-from ui.prefs import RECENT_KEY, add_recent, read_list
+from core.translation_models import MODEL as TRANSLATION_MODEL
+from core.translation_models import llama_unavailable_reason, translation_minutes
+from ui.prefs import RECENT_KEY, add_recent, default_config, read_list
 from ui.widgets import DepsBanner, ElidedLabel, SwitchPill, ToggleSwitch, fmt_size
 from ui import icons, theme
 import platform_support
@@ -58,6 +61,14 @@ SETTINGS_MIN_W = 380
 SETTINGS_MAX_W = 600
 SOURCE_MIN_W = 440
 _SETTINGS_PANEL_W_KEY = "home/settings_width"
+_MORE_OPEN_KEY = "home/more_settings_open"      # "Altre impostazioni" aperte o chiuse
+# Secondi per sottotitolo tradotto misurati sul computer (scritti a fine traduzione)
+TRANSLATE_SPEED_KEY = "progress/translate_secs_per_cue/"
+
+# Lingua del video e dei sottotitoli: (etichetta, codice)
+VIDEO_LANGUAGES = (("Automatica", "auto"), ("Italiano", "it"), ("Inglese", "en"),
+                   ("Spagnolo", "es"), ("Francese", "fr"), ("Tedesco", "de"))
+SUBTITLE_LANGUAGES = (("Italiano", "it"), ("Come il video", ""))
 _DROP_H = 330           # altezza della zona di rilascio
 _ROW_H = 38             # riga della tabella "Recenti"
 _COL_NAME, _COL_DIR, _COL_SIZE = 12, 15, 110   # proporzioni colonne dei Recenti
@@ -297,6 +308,65 @@ def _speakers_unavailable_reason() -> str:
     return ""
 
 
+class _MoreBox(QWidget):
+    """Riquadro "Altre impostazioni": un'intestazione che apre e chiude le righe sotto.
+    Chiuso mostra solo l'intestazione; lo stato si ricorda (``_MORE_OPEN_KEY``)."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, title: str, parent=None):
+        super().__init__(parent)
+        self._title = title
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        head = QFrame()
+        head.setObjectName("setRow")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 14, 0, 14)
+        self.header = QPushButton()
+        self.header.setObjectName("moreHeader")
+        self.header.setFlat(True)
+        self.header.setCursor(Qt.PointingHandCursor)
+        self.header.setAccessibleName(title)
+        self.header.clicked.connect(lambda: self.set_open(not self.is_open()))
+        hl.addWidget(self.header)
+        hl.addStretch(1)
+        lay.addWidget(head)
+        self.content = QWidget()
+        self.content_layout = QVBoxLayout(self.content)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(0)
+        lay.addWidget(self.content)
+        opened = QSettings("VideoSRT", "v2").value(_MORE_OPEN_KEY, False)
+        self._open = opened in (True, "true")
+        self.content.setVisible(self._open)
+        self._update_header()
+
+    def is_open(self) -> bool:
+        return self._open
+
+    def set_open(self, on: bool) -> None:
+        if on == self._open:
+            return
+        self._open = on
+        self.content.setVisible(on)
+        self.layout().invalidate()     # la nuova altezza vale anche a finestra nascosta
+        self.updateGeometry()
+        self._update_header()
+        QSettings("VideoSRT", "v2").setValue(_MORE_OPEN_KEY, on)
+        self.toggled.emit(on)
+
+    def _update_header(self) -> None:
+        self.header.setText(("▾ " if self._open else "▸ ") + self._title)
+
+
+def _media_minutes(path: str) -> float:
+    """Durata stimata del media in minuti, dalla dimensione del file (la stessa stima
+    della trascrizione col modello più lento, che va circa in tempo reale)."""
+    return os.path.getsize(path) / (1024 * 1024) / 100 * 1.5
+
+
 class _SettingsRows(QWidget):
     """Righe delle impostazioni. Alcune descrizioni vanno a capo: l'altezza che serve dipende
     dalla larghezza (bordo trascinabile), quindi la minima si aggiorna a ogni ridimensionamento
@@ -312,8 +382,13 @@ class _SettingsRows(QWidget):
         """Ricalcola l'altezza minima (anche quando una riga mostra o nasconde qualcosa)."""
         lay = self.layout()
         if lay is not None:
+            lay.invalidate()          # anche a finestra non ancora mostrata
             lay.activate()
         needed = lay.totalHeightForWidth(self.width()) if lay is not None else -1
+        if needed <= 0 and lay is not None:
+            # nessuna riga va a capo: vale l'altezza minima del layout (righe che si
+            # aprono e chiudono, come "Altre impostazioni")
+            needed = lay.totalMinimumSize().height()
         if needed > 0 and needed != self.minimumHeight():
             self.setMinimumHeight(needed)
             self.min_height_changed.emit()
@@ -331,7 +406,7 @@ class HomeWidget(QWidget):
         self.setObjectName("contentPanel")
         self._source_path: str | None = None
         # Configurazione di partenza (parametri avanzati + valori iniziali dei controlli)
-        self._config = TranscriptionConfig()
+        self._config = default_config()
         self._config_name = ""
 
         root = QVBoxLayout(self)
@@ -409,10 +484,11 @@ class HomeWidget(QWidget):
         cols.splitterMoved.connect(self._on_split_moved)
 
         # Ordine di tab: file → impostazioni → avvio
-        chain = [self.drop, self.model_combo, self.lang_combo, self.glossary_edit,
+        chain = [self.drop, self.lang_combo, self.target_combo,
                  self.format_picker.film_btn, self.format_picker.reel_btn,
-                 self.format_picker.dynamic_toggle, self.speakers_combo, self.vad_toggle,
-                 self.accuracy_toggle,
+                 self.format_picker.dynamic_toggle, self.speakers_combo,
+                 self._more_box.header, self.model_combo, self.glossary_edit,
+                 self.vad_toggle, self.accuracy_toggle,
                  self.start_btn]
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
@@ -445,6 +521,7 @@ class HomeWidget(QWidget):
         ss = _combo_ss()
         self.model_combo.setStyleSheet(ss)
         self.lang_combo.setStyleSheet(ss)
+        self.target_combo.setStyleSheet(ss)
         self.glossary_edit.setStyleSheet(_line_edit_ss())
         self.vad_toggle._apply_palette()
         self.accuracy_toggle._apply_palette()
@@ -489,6 +566,14 @@ class HomeWidget(QWidget):
                 f" font-family: {theme.FONT_MONO};")
         self._model_hint.setStyleSheet(mono)
         self._speakers_hint.setStyleSheet(mono)
+        self._translate_hint.setStyleSheet(mono)
+        self._more_box.header.setStyleSheet(
+            f"QPushButton#moreHeader {{ font-size: 12px; font-weight: 500; color: {c('label')};"
+            " background: transparent; border: 1px solid transparent; border-radius: 4px;"
+            " padding: 2px 4px; margin-left: -5px; text-align: left; }"
+            f"QPushButton#moreHeader:hover {{ color: {c('text')}; }}"
+            + theme.focus_rule("QPushButton#moreHeader", 4)
+        )
         self._estimate_title.setStyleSheet(
             f"font-size: 11px; font-weight: 500; color: {c('label')}; background: transparent;"
         )
@@ -561,6 +646,9 @@ class HomeWidget(QWidget):
     def _on_rows_min_height_changed(self) -> None:
         self._sync_scroll_min()
         self.min_height_changed.emit()
+        # Di nuovo a layout aggiornati: la finestra legge l'altezza dai layout, che si
+        # ricalcolano solo al giro successivo del ciclo degli eventi
+        QTimer.singleShot(0, self, self.min_height_changed.emit)
 
     def set_scroll_fallback(self, on: bool) -> None:
         """Ultima risorsa per schermi troppo bassi: le righe scorrono invece di schiacciarsi."""
@@ -644,43 +732,38 @@ class HomeWidget(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # Modello Whisper + stato (consigliato, scaricato o da scaricare)
-        row_m, ml = self._set_row()
-        ml.addWidget(self._field("Modello Whisper"))
-        ml.addSpacing(6)
-        self.model_combo = QComboBox()
-        self.model_combo.setAccessibleName("Modello Whisper")
-        # Le voci sono lunghe ("consigliato, da scaricare, 1,6 GB"): il menu non deve chiedere
-        # più spazio del pannello (la riga si schiaccerebbe); l'elenco aperto le mostra intere.
-        self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.model_combo.setMinimumContentsLength(12)
-        self.model_combo.view().setTextElideMode(Qt.ElideNone)
-        self.model_combo.setStyleSheet(ss)
-        for k in self._model_keys:
-            self.model_combo.addItem(self._models[k]["label"], k)
-        self.model_combo.setCurrentIndex(self._model_keys.index(DEFAULT_MODEL))
-        self._refresh_model_labels()
-        self.model_combo.currentIndexChanged.connect(self._update_estimate)
-        self.model_combo.currentIndexChanged.connect(self._update_model_hint)
-        ml.addWidget(self.model_combo)
-        ml.addSpacing(8)
-        self._model_hint = ElidedLabel("", Qt.ElideRight)
-        ml.addWidget(self._model_hint)
-        lay.addWidget(row_m)
-
-        # Lingua
+        # Lingua del video e dei sottotitoli, affiancate
         row_l, ll = self._set_row()
-        ll.addWidget(self._field("Lingua"))
-        ll.addSpacing(6)
+        pair = QHBoxLayout()
+        pair.setSpacing(12)
         self.lang_combo = QComboBox()
-        self.lang_combo.setAccessibleName("Lingua dell'audio")
-        self.lang_combo.setStyleSheet(ss)
-        for label, code in (("Italiano", "it"), ("Inglese", "en"), ("Spagnolo", "es"),
-                            ("Francese", "fr"), ("Tedesco", "de"),
-                            ("Rilevamento automatico", "auto")):
+        self.lang_combo.setAccessibleName("Lingua del video")
+        for label, code in VIDEO_LANGUAGES:
             self.lang_combo.addItem(label, code)
-        self.lang_combo.setCurrentIndex(0)
-        ll.addWidget(self.lang_combo)
+        self.target_combo = QComboBox()
+        self.target_combo.setAccessibleName("Lingua dei sottotitoli")
+        for label, code in SUBTITLE_LANGUAGES:
+            self.target_combo.addItem(label, code)
+        for title, combo in (("Lingua del video", self.lang_combo),
+                             ("Lingua dei sottotitoli", self.target_combo)):
+            combo.setStyleSheet(ss)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            col.addWidget(self._field(title))
+            col.addSpacing(6)
+            col.addWidget(combo)
+            pair.addLayout(col, 1)
+        ll.addLayout(pair)
+        # Solo quando la traduzione servirebbe ma llama.cpp manca
+        self._translate_hint = QLabel("")
+        self._translate_hint.setWordWrap(True)
+        self._translate_hint.hide()
+        ll.addSpacing(6)
+        ll.addWidget(self._translate_hint)
+        self.lang_combo.currentIndexChanged.connect(self._on_languages_changed)
+        self.target_combo.currentIndexChanged.connect(self._on_languages_changed)
         lay.addWidget(row_l)
 
         # Formato dei sottotitoli: FILM (2 righe, punteggiatura completa) o REEL (+ Dinamico)
@@ -714,6 +797,35 @@ class HomeWidget(QWidget):
         self.format_picker.format_changed.connect(self._update_speakers_hint)
         self._update_speakers_hint()
         lay.addWidget(row_s)
+
+        # Altre impostazioni (chiuse di default): modello, glossario, VAD, alta precisione
+        self._more_box = _MoreBox("Altre impostazioni")
+        self._more_box.toggled.connect(lambda _on: rows.refresh_min_height())
+        rows_lay = lay
+        lay = self._more_box.content_layout
+        # Modello Whisper + stato (consigliato, scaricato o da scaricare)
+        row_m, ml = self._set_row()
+        ml.addWidget(self._field("Modello Whisper"))
+        ml.addSpacing(6)
+        self.model_combo = QComboBox()
+        self.model_combo.setAccessibleName("Modello Whisper")
+        # Le voci sono lunghe ("consigliato, da scaricare, 1,6 GB"): il menu non deve chiedere
+        # più spazio del pannello (la riga si schiaccerebbe); l'elenco aperto le mostra intere.
+        self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model_combo.setMinimumContentsLength(12)
+        self.model_combo.view().setTextElideMode(Qt.ElideNone)
+        self.model_combo.setStyleSheet(ss)
+        for k in self._model_keys:
+            self.model_combo.addItem(self._models[k]["label"], k)
+        self.model_combo.setCurrentIndex(self._model_keys.index(DEFAULT_MODEL))
+        self._refresh_model_labels()
+        self.model_combo.currentIndexChanged.connect(self._update_estimate)
+        self.model_combo.currentIndexChanged.connect(self._update_model_hint)
+        ml.addWidget(self.model_combo)
+        ml.addSpacing(8)
+        self._model_hint = ElidedLabel("", Qt.ElideRight)
+        ml.addWidget(self._model_hint)
+        lay.addWidget(row_m)
 
         # Glossario: termini inglesi, marchi, nomi propri (hotwords di faster-whisper)
         row_g, gl = self._set_row()
@@ -755,6 +867,8 @@ class HomeWidget(QWidget):
         # Senza WhisperX (sempre nell'app compilata) la riga non si mostra: un interruttore
         # "Non disponibile" sembrava una funzione rotta.
         acc_row.setVisible(self.accuracy_toggle.isEnabled())
+        lay = rows_lay
+        lay.addWidget(self._more_box)
 
 
         # beam_spin non visibile: valore di default letto da _get_settings()
@@ -813,6 +927,7 @@ class HomeWidget(QWidget):
 
         self._update_model_hint()
         self._update_config_label()
+        self._on_languages_changed()
         return card
 
     def _field(self, text: str) -> QLabel:
@@ -988,6 +1103,9 @@ class HomeWidget(QWidget):
         self._config_name = name
         self.model_combo.setCurrentIndex(self.model_combo.findData(config.model_size))
         self.lang_combo.setCurrentIndex(lang_idx)
+        target_idx = self.target_combo.findData(config.target_language)
+        self.target_combo.setCurrentIndex(max(0, target_idx))
+        self._on_languages_changed()
         self.vad_toggle.setChecked(config.vad_filter)
         if self.accuracy_toggle.isEnabled():
             self.accuracy_toggle.setChecked(config.high_accuracy)
@@ -1016,6 +1134,7 @@ class HomeWidget(QWidget):
             self._config,
             model_size=self.model_combo.currentData(),
             language=self.lang_combo.currentData() or AUTO_LANGUAGE,
+            target_language=self.target_combo.currentData() or "",
             vad_filter=self.vad_toggle.isChecked(),
             high_accuracy=acc.isChecked() if acc.isEnabled() else self._config.high_accuracy,
             beam_size=self.beam_spin.value(),
@@ -1083,6 +1202,27 @@ class HomeWidget(QWidget):
         i = self.speakers_combo.findData(speakers)
         self.speakers_combo.setCurrentIndex(max(0, i))
 
+    def _languages_differ(self) -> bool:
+        """True se la lingua dei sottotitoli è scelta e il video non è (di sicuro) in
+        quella lingua: con "Automatica" lo si saprà solo dopo la trascrizione."""
+        target = self.target_combo.currentData() or ""
+        return bool(target) and self.lang_combo.currentData() != target
+
+    def _translate_secs_per_cue(self) -> float:
+        value = QSettings("VideoSRT", "v2").value(
+            TRANSLATE_SPEED_KEY + str(TRANSLATION_MODEL["key"]), TRANSLATION_MODEL["secs_per_cue"])
+        try:
+            return max(0.1, float(value))
+        except (TypeError, ValueError):
+            return float(TRANSLATION_MODEL["secs_per_cue"])
+
+    def _on_languages_changed(self, *_):
+        reason = llama_unavailable_reason() if self._languages_differ() else ""
+        self._translate_hint.setText(f"Traduzione non disponibile: {reason}" if reason else "")
+        self._translate_hint.setVisible(bool(reason))
+        self._settings_rows.refresh_min_height()
+        self._update_estimate()
+
     def _set_format(self, subtitle_format: str) -> None:
         self.format_picker.set_format(subtitle_format)
 
@@ -1099,9 +1239,15 @@ class HomeWidget(QWidget):
             }.get(model_key, 1.0)
             mins = max(1, int(size_mb * factor / 100 * 1.5))
             srt_kb = max(1, int(size_mb * 0.05))
-            self._estimate_lbl.setText(
-                f"~ {mins}–{mins * 2} min · ~ {srt_kb} KB"
-            )
+            low, high = mins, mins * 2
+            if self._languages_differ():
+                extra = math.ceil(translation_minutes(_media_minutes(self._source_path),
+                                                      self._translate_secs_per_cue()))
+                # Con "Automatica" la traduzione serve solo se il video non è in italiano
+                if self.lang_combo.currentData() != AUTO_LANGUAGE:
+                    low += extra
+                high += extra
+            self._estimate_lbl.setText(f"~ {low}–{high} min · ~ {srt_kb} KB")
         except OSError:
             self._estimate_lbl.setText("–")
 

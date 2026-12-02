@@ -10,10 +10,12 @@ Qui vive anche la persistenza dell'ultima configurazione di trascrizione usata
 
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import replace
 from typing import Optional, Tuple
 
-from core.transcription_config import TranscriptionConfig
+from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +47,16 @@ CONFIG_KEY = "transcription_config"            # JSON dell'ultima configurazione
 CONFIG_NAME_KEY = "transcription_config_name"  # origine: nome del file importato o ""
 CONFIG_DIR_KEY = "transcription_config_dir"    # ultima cartella di import/export
 
+# Lingua dei sottotitoli al primo avvio e per le configurazioni salvate prima della traduzione
+FIRST_RUN_TARGET = "it"
+
+
+def default_config(model_size: Optional[str] = None) -> TranscriptionConfig:
+    """Configurazione predefinita dell'app (primo avvio, "Ripristina predefiniti"):
+    lingua del video "Automatica" e sottotitoli in italiano."""
+    return TranscriptionConfig(model_size=model_size or TranscriptionConfig.model_size,
+                               language=AUTO_LANGUAGE, target_language=FIRST_RUN_TARGET)
+
 
 def read_config(settings, default_model: Optional[str] = None
                 ) -> Tuple[TranscriptionConfig, str]:
@@ -52,16 +64,19 @@ def read_config(settings, default_model: Optional[str] = None
 
     Se manca (primo avvio) o non è più valida (file delle preferenze modificato,
     versione più recente) si usano i predefiniti, senza eccezioni, col modello
-    ``default_model`` se indicato (il consigliato per il computer).
+    ``default_model`` se indicato (il consigliato per il computer): lingua del video
+    "Automatica" e sottotitoli in italiano. Una configurazione salvata prima della
+    traduzione (senza ``target_language``) prende l'italiano e tiene la sua lingua.
     """
-    default = (TranscriptionConfig(model_size=default_model) if default_model
-               else TranscriptionConfig())
+    default = default_config(default_model)
     raw = settings.value(CONFIG_KEY, "")
     if not raw or not isinstance(raw, str):
         return default, ""
     try:
         config = TranscriptionConfig.from_json(raw)
-    except ValueError as e:
+        if "target_language" not in json.loads(raw).get("transcription", {}):
+            config = replace(config, target_language=FIRST_RUN_TARGET)
+    except (ValueError, AttributeError) as e:
         log.warning("Configurazione salvata non valida, uso i predefiniti: %s", e)
         return default, ""
     name = settings.value(CONFIG_NAME_KEY, "")

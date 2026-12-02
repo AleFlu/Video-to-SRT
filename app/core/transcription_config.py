@@ -21,7 +21,7 @@ Formato del file (JSON UTF-8):
       "version": 1,
       "transcription": {"model_size": "large-v3", "language": "it", "vad_filter": true,
                         "high_accuracy": false, "beam_size": 5, "denoise": true,
-                        "speakers": "off"},
+                        "speakers": "off", "target_language": "it"},
       "decoding": {"initial_prompts": {"it": "..."}, "glossary": ["machine learning", ...],
                    "temperature": [0.0, 0.2, 0.4, 0.6], "patience": 1.0,
                    "no_speech_threshold": 0.5, "log_prob_threshold": -1.2,
@@ -475,6 +475,9 @@ class TranscriptionConfig:
     beam_size: int = 5
     denoise: bool = True
     speakers: str = SPEAKERS_OFF
+    # Lingua dei sottotitoli: "it" = tradurre in italiano se il video è in un'altra lingua;
+    # "" = come il video (nessuna traduzione)
+    target_language: str = ""
     decoding: DecodingOptions = field(default_factory=DecodingOptions)
     vad: VadOptions = field(default_factory=VadOptions)
     readability: ReadabilityLimits = field(default_factory=ReadabilityLimits)
@@ -499,6 +502,12 @@ class TranscriptionConfig:
             raise _invalid(f"{p}.speakers", "deve essere " + ", ".join(
                 f'"{c}"' for c in SPEAKER_CHOICES), self.speakers)
         _set(self, "speakers", speakers)
+        target = self.target_language
+        if isinstance(target, str) and not target.strip():
+            target = ""
+        else:
+            target = _check_language_code(f"{p}.target_language", target)
+        _set(self, "target_language", target)
         for name, klass in _SECTIONS.items():
             if not isinstance(getattr(self, name), klass):
                 raise _invalid(name, f"deve essere un {klass.__name__}", getattr(self, name))
@@ -510,6 +519,14 @@ class TranscriptionConfig:
 
     def is_default(self) -> bool:
         return self == TranscriptionConfig()
+
+    def needs_translation(self, detected: Optional[str] = None) -> bool:
+        """True se i sottotitoli vanno tradotti: c'è una lingua di arrivo e quella del
+        video (scelta, o ``detected`` con "Automatica") è nota e diversa."""
+        if not self.target_language:
+            return False
+        source = self.whisper_language or normalize_language(detected)
+        return bool(source) and source != self.target_language
 
     @property
     def find_speakers(self) -> bool:
@@ -535,6 +552,7 @@ class TranscriptionConfig:
                 "beam_size": self.beam_size,
                 "denoise": self.denoise,
                 "speakers": self.speakers,
+                "target_language": self.target_language,
             },
         }
         for name in _SECTIONS:

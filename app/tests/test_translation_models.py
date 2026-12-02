@@ -53,3 +53,12 @@ def test_enough_space_uses_ten_percent_margin(monkeypatch, tmp_path):
 def test_unavailable_reason_without_llama(monkeypatch):
     monkeypatch.setitem(sys.modules, "llama_cpp", None)
     assert llama_unavailable_reason() == "llama-cpp-python non installato"
+
+
+def test_unavailable_reason_finds_package_without_importing(monkeypatch):
+    monkeypatch.delitem(sys.modules, "llama_cpp", raising=False)
+    monkeypatch.setattr(tm.importlib.util, "find_spec", lambda name: object())
+    assert llama_unavailable_reason() == ""
+    assert "llama_cpp" not in sys.modules
+    monkeypatch.setattr(tm.importlib.util, "find_spec", lambda name: None)
+    assert llama_unavailable_reason() == "llama-cpp-python non installato"

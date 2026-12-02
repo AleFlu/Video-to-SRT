@@ -892,6 +892,7 @@ def test_accuracy_toggle_hidden_when_whisperx_missing(app, monkeypatch):
                         lambda: "WhisperX non è installato (pip install whisperx)")
     home = HomeWidget()
     home.show()
+    home._more_box.set_open(True)
     tog = home.accuracy_toggle
     assert tog.parentWidget().isHidden() and not tog.isVisible()
     assert home.vad_toggle.isVisible()
@@ -909,6 +910,7 @@ def test_accuracy_toggle_enabled_when_whisperx_present(app, monkeypatch):
     monkeypatch.setattr(engine, "high_accuracy_unavailable_reason", lambda: "")
     home = HomeWidget()
     home.show()
+    home._more_box.set_open(True)
     assert home.accuracy_toggle.isEnabled() and home.accuracy_toggle.isVisible()
     home.accuracy_toggle._toggle()
     assert home._get_settings()["high_accuracy"] is True

@@ -46,7 +46,8 @@ from core.transcription_config import (
 from ui.project_widget import ProjectWidget, autosave_in_use
 from ui.project_tab_bar import ProjectTabBar
 from ui import icons, theme
-from ui.prefs import CONFIG_DIR_KEY, read_config, read_list, write_config, RECENT_KEY
+from ui.prefs import (CONFIG_DIR_KEY, default_config, read_config, read_list, write_config,
+                      RECENT_KEY)
 from ui.widgets import protect_extension_buttons
 
 _SETTINGS_RECENT = RECENT_KEY
@@ -697,7 +698,7 @@ class MainWindow(QMainWindow):
 
     def _reset_config(self):
         pw = self._active()
-        default = TranscriptionConfig()
+        default = default_config()
         try:
             current = pw.home.current_config() if pw is not None else default
         except ValueError:           # glossario non valido: è comunque una modifica
