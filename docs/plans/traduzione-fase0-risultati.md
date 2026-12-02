@@ -284,3 +284,17 @@ Il resto (blocchi da 25, contesto delle ultime 10 righe tradotte, `[max N]`) è 
   - 14 righe rimaste troppo lunghe.
 
 **Giudizio dell'utente su Gemma 4:** sceglie la via di mezzo.
+
+## Verifiche delle fasi 1–5 (2 dicembre)
+
+### "Automatica" sul parlato italiano (Task 7)
+
+`tools/benchmark.py ~/Downloads/fleurs_it/clip … --lingua it`, poi `--lingua auto
+--confronta`, 9 clip FLEURS italiane (1769 parole di riferimento):
+
+- **testo identico su tutte le 9 clip**: WER 2,6 % in entrambi i casi, primi 30 s 2,7 %,
+  F1 di punti e ? 94,0 %, virgole 75,5 %, maiuscole sbagliate 1,6 %;
+- tempo totale 1357 s con "Italiano", 1441 s con "Automatica" (+6 %). Le singole clip
+  vanno da −15 % a +34 %: durante la misura giravano anche le suite di test, quindi i
+  tempi sono rumorosi. Il rilevamento su 30 s di audio costa una passata di Whisper in più
+  per file.

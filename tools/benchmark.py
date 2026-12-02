@@ -193,26 +193,28 @@ def reference_counts(good, rows, ranges) -> dict:
     return counts
 
 
-def make_config(model: str, prompt: str, speakers: str = "off"):
-    """Configurazione predefinita dell'app con il prompt iniziale scelto per l'italiano e
-    il riconoscimento di chi parla (``speakers``: "off", "auto", "2"…)."""
+def make_config(model: str, prompt: str, speakers: str = "off", language: str = "it"):
+    """Configurazione predefinita dell'app con il prompt iniziale scelto per l'italiano,
+    il riconoscimento di chi parla (``speakers``: "off", "auto", "2"…) e la lingua
+    (``language``: "it", "auto" per il rilevamento…)."""
     from core.transcription_config import TranscriptionConfig
 
-    config = TranscriptionConfig(model_size=model, speakers=speakers)
+    config = TranscriptionConfig(model_size=model, speakers=speakers, language=language)
     if prompt == "attuale":
         return config
     prompts = () if prompt == "nessuno" else (("it", INSTRUCTION_PROMPT),)
     return replace(config, decoding=replace(config.decoding, initial_prompts=prompts))
 
 
-def run(folder: Path, model: str, prompt: str = "attuale", speakers: str = "off") -> dict:
+def run(folder: Path, model: str, prompt: str = "attuale", speakers: str = "off",
+        language: str = "it") -> dict:
     import engine
     from core.srt_io import parse_srt
 
-    config = make_config(model, prompt, speakers)
+    config = make_config(model, prompt, speakers, language)
     t0 = time.perf_counter()
     engine._get_or_load_model(model)
-    result = {"model": model, "prompt": prompt, "speakers": speakers,
+    result = {"model": model, "prompt": prompt, "speakers": speakers, "language": language,
               "load_s": round(time.perf_counter() - t0, 1), "clips": {}}
     refs = folder / "riferimenti"
     for clip in sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTS):
@@ -305,6 +307,8 @@ def main() -> int:
                     help="prompt iniziale italiano: quello dell'app, il vecchio a istruzioni, nessuno")
     ap.add_argument("--voci", default="off",
                     help="chi parla: off (predefinito), auto, oppure il numero di persone")
+    ap.add_argument("--lingua", default="it",
+                    help="lingua del video: it (predefinito), auto per il rilevamento, en…")
     ap.add_argument("--confronta", type=Path, help="JSON di un'esecuzione precedente")
     ap.add_argument("--riassunto", type=Path, nargs="+", help="JSON da mettere a confronto")
     args = ap.parse_args()
@@ -317,7 +321,7 @@ def main() -> int:
     if args.confronta:
         args.confronta = args.confronta.resolve()
     os.chdir(Path(__file__).resolve().parent.parent / "app")
-    result = run(args.cartella, args.modello, args.prompt, args.voci)
+    result = run(args.cartella, args.modello, args.prompt, args.voci, args.lingua)
     args.uscita.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     if args.confronta:
         return 0 if compare(json.loads(args.confronta.read_text(encoding="utf-8")), result) else 1
