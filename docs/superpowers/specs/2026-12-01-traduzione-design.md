@@ -1,6 +1,6 @@
 # Traduzione in italiano e nuova Home — design
 
-Stato: design, niente implementato. 1 dicembre 2026. Sostituisce la proposta
+Stato: design; fase 0 fatta (2 dicembre 2026), fasi 1–5 da fare. 1 dicembre 2026. Sostituisce la proposta
 `docs/plans/traduzione-in-italiano.md` (ricerca, fonti e tabella dei modelli restano lì).
 
 ## Perché
@@ -77,9 +77,13 @@ Che cosa conta, in ordine:
 3. **Traduzione nella Home come sezione separata** ("Traduzione" tra Editor ed Esportazione).
    Scartata dall'utente: due passi a mano nel caso più comune. Si è scelto tutto nella Home.
 
-**Modello:** **TranslateGemma 4B** oppure **Gemma 3 4B-it**, entrambi GGUF Q4_K_M. Decide la
-fase 0 con le misure, non le preferenze. Il 12B non entra in 8 GB; si potrà proporre più avanti
-a chi ha almeno 16 GB, come fa `whisper_models.recommended_model`.
+**Modello (deciso dalla fase 0, 2 dicembre):** **Gemma 4 E4B-it Q4_0**
+(`ggml-org/gemma-4-E4B-it-GGUF`, file `gemma-4-E4B-it-Q4_0.gguf`, 4,59 GB, Apache 2.0),
+con il prompt "via di mezzo" scelto dall'utente. Misure e testo del prompt in
+`docs/plans/traduzione-fase0-risultati.md`. Gemma 4 è uscito dopo questo design: rispetto a
+Gemma 3 4B ha chrF 48,98 contro 45,0 ed è quasi due volte più veloce (1,7 s per
+sottotitolo). Il 12B non entra in 8 GB; si potrà proporre più avanti a chi ha almeno 16 GB,
+come fa `whisper_models.recommended_model`.
 
 ## Home (approvata con una bozza visiva)
 
@@ -182,12 +186,17 @@ originale**.
 Eccezioni:
 - **Dialoghi** (`"- …\n- …"`, due voci): ogni riga va al modello come voce a sé, con la sua
   persona. Si ricompongono con trattino e a capo, come oggi.
-- **Reel Dinamico** (2–3 parole per sottotitolo): tradurre frammenti così corti dà un
-  italiano a pezzi e l'ordine delle parole cambia tra lingue.
-  - Si traducono le **frasi del reel** (l'impaginazione REEL normale degli stessi tempi).
-  - Poi si rispezza il testo italiano in blocchi di 2–3 parole, dentro i tempi di ogni frase,
-    in proporzione ai caratteri.
-  - *Mia scelta, da verificare in fase 0 a vista.*
+- **Reel e Reel Dinamico** (*deciso dopo la fase 0, scelta lasciata a me dall'utente*):
+  tradotti un sottotitolo alla volta, i pezzi di frase danno un italiano a pezzi ("i lenti
+  canali / di comunicazione / stili nell'Occidente").
+  - L'unità da tradurre è la **frase**: sottotitoli consecutivi uniti fino alla fine della
+    frase (punteggiatura, pausa o cambio di voce).
+  - Il testo italiano si ridivide con l'impaginazione dell'app (`core.subtitle_layout`,
+    regole REEL o Dinamico) **dentro l'intervallo di tempo della frase**, con i tempi delle
+    parole stimati in proporzione ai caratteri.
+  - Inizio e fine di ogni frase restano quelli dell'audio; dentro la frase i tagli si
+    spostano un poco. Solo per i reel cade la regola "ogni sottotitolo eredita i tempi del
+    suo originale"; nei film resta.
 
 **Ciclo per blocco** (20–30 voci; la dimensione esatta la fissa la fase 0):
 1. Prompt con le voci numerate e, per ognuna, il **massimo di caratteri**: il minimo tra
