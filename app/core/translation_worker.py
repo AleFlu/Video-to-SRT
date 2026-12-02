@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, Signal
 from core.subtitle_model import Subtitle
 from core.translate_project import TranslationCancelled, translate_subtitles
 from core.translation_cache import TranslationCache
+from core.translation_models import DownloadCancelled, download
 from core.translator import LlamaTranslator, Translator
 
 log = logging.getLogger(__name__)
@@ -42,13 +43,15 @@ class TranslationWorker(QObject):
     failed = Signal(str)
     cancelled = Signal()
 
-    def __init__(self, subs: Sequence[Subtitle], *, model_path: Path, subtitle_format: str,
+    def __init__(self, subs: Sequence[Subtitle], *, model_path: Optional[Path],
+                 subtitle_format: str,
                  source_lang: str, target_lang: str, glossary: Sequence[str] = (),
                  cache_dir: Path,
                  translator_factory: Callable[[Path], Translator] = LlamaTranslator):
         super().__init__()
         self._subs: List[Subtitle] = list(subs)
-        self._model_path = Path(model_path)
+        # None = il modello non c'è ancora: lo si scarica prima di tradurre
+        self._model_path: Optional[Path] = Path(model_path) if model_path else None
         self._format = subtitle_format
         self._source_lang = source_lang
         self._target_lang = target_lang
@@ -60,7 +63,27 @@ class TranslationWorker(QObject):
     def request_cancel(self) -> None:
         self._cancel.set()
 
+    def model_path(self) -> Optional[Path]:
+        """Il file del modello usato (dopo un download, quello scaricato)."""
+        return self._model_path
+
+    def _download(self) -> bool:
+        """Scarica il modello; False (con il segnale già emesso) se non si è potuto."""
+        try:
+            self._model_path = download(on_status=self.status.emit,
+                                        on_progress=self.progress.emit,
+                                        cancel_event=self._cancel)
+        except DownloadCancelled:
+            self.cancelled.emit()
+            return False
+        except RuntimeError as e:
+            self.failed.emit(str(e))
+            return False
+        return True
+
     def run(self) -> None:
+        if self._model_path is None and not self._download():
+            return
         cache = TranslationCache(self._cache_dir, self._model_path.stem, self._target_lang)
         cache.prune()
         if self._cancel.is_set():

@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
 
 from core.constants import SUPPORTED_AUDIO_EXTS
 from core.transcription_worker import TranscriptionWorker
+from core.translation_models import MODEL as TRANSLATION_MODEL, SPEED_SETTINGS_KEY
+from core.translation_worker import TranslationWorker
 from ui.widgets import ElidedLabel
 from ui import icons, theme
 import platform_support
@@ -93,6 +95,14 @@ PHASES = (
 )
 
 _PH_PENDING, _PH_ACTIVE, _PH_DONE = "pending", "active", "done"
+
+# Nomi delle lingue d'arrivo nella fase della traduzione ("Traduzione in italiano")
+_TARGET_NAMES = {"it": "italiano", "en": "inglese", "es": "spagnolo", "fr": "francese",
+                 "de": "tedesco"}
+
+
+def translation_phase_name(target_lang: str) -> str:
+    return f"Traduzione in {_TARGET_NAMES.get(target_lang, target_lang)}"
 
 
 def phase_for_status(msg: str) -> Optional[int]:
@@ -330,6 +340,7 @@ class _PhaseRow(QWidget):
 
     def __init__(self, name: str, parent=None):
         super().__init__(parent)
+        self.name = name
         self._state = _PH_PENDING
         self.setMinimumHeight(max(36, self.fontMetrics().height() + 16))
         lay = QHBoxLayout(self)
@@ -401,6 +412,10 @@ class ProgressWidget(QWidget):
     transcription_done      = Signal(list, str)   # segments, source_path
     transcription_cancelled = Signal()
     transcription_failed    = Signal(str)          # error message
+    language_detected       = Signal(str)          # lingua del video, appena nota
+    translation_done        = Signal(list)         # sottotitoli tradotti (Subtitle)
+    translation_cancelled   = Signal()
+    translation_failed      = Signal(str)
 
     _LOG_W = 520
 
@@ -411,6 +426,10 @@ class ProgressWidget(QWidget):
         self._thread: QThread | None = None
         self._worker: TranscriptionWorker | None = None
         self._source_path: str = ""
+        self._language = ""           # lingua del video detta dal motore
+        self._translating = False     # il worker in corso è quello della traduzione
+        self._tr_info: Optional[tuple] = None   # (inizio, sottotitoli, velocità valida)
+        self._last_model_path: Optional[Path] = None
         self._phase_idx = -1          # fase corrente (-1 = non iniziata, 5 = tutte fatte)
 
         outer = QHBoxLayout(self)
@@ -493,6 +512,7 @@ class ProgressWidget(QWidget):
         pl = QVBoxLayout(phases_w)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
+        self._phases_layout = pl
         self._phase_rows = [_PhaseRow(name) for name in PHASES]
         for row in self._phase_rows:
             pl.addWidget(row)
@@ -580,6 +600,13 @@ class ProgressWidget(QWidget):
     def phase_details(self) -> list:
         return [r.detail() for r in self._phase_rows]
 
+    def phase_names(self) -> list:
+        return [r.name for r in self._phase_rows]
+
+    def detected_language(self) -> str:
+        """Lingua del video dell'ultima trascrizione ("" se il motore non l'ha detta)."""
+        return self._language
+
     def _set_pct(self, pct: int):
         c = theme.c
         self.pct_lbl.setText(
@@ -589,6 +616,11 @@ class ProgressWidget(QWidget):
 
     def _reset_phases(self):
         self._phase_idx = -1
+        # la fase della traduzione si aggiunge solo quando parte
+        for row in self._phase_rows[len(PHASES):]:
+            self._phases_layout.removeWidget(row)
+            row.deleteLater()
+        del self._phase_rows[len(PHASES):]
         for row in self._phase_rows:
             row.set_detail("")
             row.set_state(_PH_PENDING)
@@ -649,6 +681,8 @@ class ProgressWidget(QWidget):
             return   # già in corso — non avviare due volte
 
         self._source_path = source_path
+        self._language = ""
+        self._translating = False
         self._model = str(settings.get("model_size") or "")
         self._speech = None
         self._last_block = None
@@ -694,6 +728,7 @@ class ProgressWidget(QWidget):
         self._worker.progress.connect(self._on_progress)
         self._worker.text.connect(self._on_text)
         self._worker.audio.connect(self._on_audio)
+        self._worker.language.connect(self._on_language)
         self._worker.finished.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
         self._worker.cancelled.connect(self._on_cancelled)
@@ -723,11 +758,18 @@ class ProgressWidget(QWidget):
         self._worker = None
         # Un segnale tardivo del worker non deve più raggiungere questo widget
         # (es. transcription_done su un progetto già chiuso).
-        pairs = ((w.status, self._on_status), (w.progress, self._on_progress),
-                 (w.text, self._on_text), (w.audio, self._on_audio),
-                 (w.finished, self._on_finished), (w.failed, self._on_failed),
-                 (w.cancelled, self._on_cancelled), (w.finished, self._cleanup),
-                 (w.failed, self._cleanup), (w.cancelled, self._cleanup))
+        if self._translating:
+            pairs = ((w.status, self._on_tr_status), (w.progress, self._on_tr_progress),
+                     (w.text, self._on_tr_text), (w.finished, self._on_tr_finished),
+                     (w.failed, self._on_tr_failed), (w.cancelled, self._on_tr_cancelled))
+        else:
+            pairs = ((w.status, self._on_status), (w.progress, self._on_progress),
+                     (w.text, self._on_text), (w.audio, self._on_audio),
+                     (w.language, self._on_language),
+                     (w.finished, self._on_finished), (w.failed, self._on_failed),
+                     (w.cancelled, self._on_cancelled))
+        pairs += ((w.finished, self._cleanup), (w.failed, self._cleanup),
+                  (w.cancelled, self._cleanup))
         with warnings.catch_warnings():
             # PySide6 avvisa (RuntimeWarning) se una connessione non esiste già più
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -778,6 +820,10 @@ class ProgressWidget(QWidget):
         self._speech = (now, speech)
         self._smooth.expect(speech, expected_speed(self._model), now)
 
+    def _on_language(self, code: str):
+        self._language = code
+        self.language_detected.emit(code)
+
     def _on_text(self, start: float, text: str):
         """Frase appena trascritta: nel log, col punto dell'audio (si vede che lavora)."""
         self._append_log(f"{audio_clock(start)}  {text}", "text")
@@ -824,6 +870,7 @@ class ProgressWidget(QWidget):
         self._reset_eta()
         self._append_log(f"--- Completato: {n} sottotitoli ---")
         self.stop_btn.setEnabled(False)
+        self._cleanup()        # chi riceve il segnale può far partire subito la traduzione
         self.transcription_done.emit(segments, self._source_path)
 
     def _on_failed(self, err: str):
@@ -874,11 +921,16 @@ class ProgressWidget(QWidget):
             self._confirm_and_stop()
 
     def _confirm_and_stop(self):
-        ans = QMessageBox.question(
-            self, "Interrompere la trascrizione?",
-            "La trascrizione in corso verrà annullata e il lavoro fatto finora andrà perso.",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
+        if self._translating:
+            title = "Interrompere la traduzione?"
+            text = ("La traduzione si ferma e si apre il progetto trascritto, nella lingua "
+                    "del video. Le parti già tradotte restano pronte per la prossima volta.")
+        else:
+            title = "Interrompere la trascrizione?"
+            text = ("La trascrizione in corso verrà annullata e il lavoro fatto finora "
+                    "andrà perso.")
+        ans = QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
+                                   QMessageBox.No)
         if ans == QMessageBox.Yes:
             self._on_stop()
 
@@ -890,6 +942,107 @@ class ProgressWidget(QWidget):
         else:
             # Bottone riconvertito in "torna home" dopo errore
             self.transcription_cancelled.emit()
+
+    # ---- Traduzione ----
+
+    def start_translation(self, subs: list, *, model_path: Optional[Path],
+                          subtitle_format: str, source_lang: str, target_lang: str,
+                          glossary=()) -> None:
+        """Traduce ``subs`` dopo la trascrizione, nella stessa schermata: una fase in più
+        in fondo all'elenco e "· en → it" nel riepilogo. ``model_path`` None = il modello
+        si scarica prima."""
+        if self._thread is not None:
+            return
+        self._translating = True
+        name = translation_phase_name(target_lang)
+        row = _PhaseRow(name)
+        self._phases_layout.addWidget(row)
+        self._phase_rows.append(row)
+        row.set_state(_PH_ACTIVE)
+        self._phase_idx = len(self._phase_rows) - 1
+        self.cfg_lbl.setText(f"{self.cfg_lbl.full_text()}  ·  {source_lang} → {target_lang}")
+        self.title_lbl.setText(f"{name}…")
+        self._set_note("")
+        self.progress.setValue(0)
+        self._set_pct(0)
+        self._t_start = time.monotonic()
+        self._tick()
+        self._eta_timer.start()
+        self._stop_kbd.setVisible(True)
+        self.stop_btn.setEnabled(True)
+        self.stop_btn.setToolTip("Interrompi la traduzione  (Esc)")
+        self._tr_info = (time.monotonic(), len(subs), model_path is not None)
+        self._append_log(f"--- {name}: {len(subs)} sottotitoli ---")
+
+        self._thread = QThread(self)
+        self._worker = TranslationWorker(
+            subs, model_path=model_path, subtitle_format=subtitle_format,
+            source_lang=source_lang, target_lang=target_lang, glossary=tuple(glossary),
+            cache_dir=platform_support.app_cache_dir() / "translations")
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.status.connect(self._on_tr_status)
+        self._worker.progress.connect(self._on_tr_progress)
+        self._worker.text.connect(self._on_tr_text)
+        self._worker.finished.connect(self._on_tr_finished)
+        self._worker.failed.connect(self._on_tr_failed)
+        self._worker.cancelled.connect(self._on_tr_cancelled)
+        for sig in (self._worker.finished, self._worker.failed, self._worker.cancelled):
+            sig.connect(self._cleanup)
+        self._thread.start()
+
+    def translation_model_path(self) -> Optional[Path]:
+        """Il modello usato dall'ultima traduzione (None se non si sa)."""
+        return self._last_model_path
+
+    def _on_tr_status(self, msg: str):
+        self._append_log(msg)
+        self._phase_rows[-1].set_detail(msg)
+
+    def _on_tr_progress(self, frac: float):
+        self._show_progress(max(0.0, min(1.0, float(frac))))
+
+    def _on_tr_text(self, text: str):
+        self._append_log(text, "text")
+
+    def _end_translation(self):
+        get = getattr(self._worker, "model_path", None)
+        self._last_model_path = get() if callable(get) else None
+        self._stop_clock()
+        self._reset_eta()
+        self._translating = False
+        self._cleanup()
+
+    def _on_tr_finished(self, subs: list):
+        if self._tr_info is not None:
+            t0, n, speed_ok = self._tr_info
+            if speed_ok and n:
+                QSettings("VideoSRT", "v2").setValue(
+                    SPEED_SETTINGS_KEY + str(TRANSLATION_MODEL["key"]),
+                    round((time.monotonic() - t0) / n, 3))
+        self._tr_info = None
+        self.progress.setValue(1000)
+        self._set_pct(100)
+        self._phase_rows[-1].set_state(_PH_DONE)
+        self.title_lbl.setText(f"Completato — {len(subs)} sottotitoli tradotti")
+        self._append_log(f"--- Tradotti: {len(subs)} sottotitoli ---")
+        self.stop_btn.setEnabled(False)
+        self._end_translation()
+        self.translation_done.emit(subs)
+
+    def _on_tr_failed(self, err: str):
+        self._tr_info = None
+        self._phase_rows[-1].set_state(_PH_PENDING)
+        self._append_log(f"ERRORE traduzione: {err}")
+        self._end_translation()
+        self.translation_failed.emit(err)
+
+    def _on_tr_cancelled(self):
+        self._tr_info = None
+        self._phase_rows[-1].set_state(_PH_PENDING)
+        self._append_log("--- Traduzione annullata ---")
+        self._end_translation()
+        self.translation_cancelled.emit()
 
     def _apply_palette(self, _name=None):
         c = theme.c

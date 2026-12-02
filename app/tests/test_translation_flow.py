@@ -1,0 +1,260 @@
+"""
+test_translation_flow.py — Avvia → trascrizione → traduzione, con worker finti: il video
+inglese esce tradotto, l'italiano rilevato no, annullare lascia il progetto trascritto
+(e l'autosave), il download del modello si chiede all'avvio.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+import platform_support
+from core.subtitle_model import Subtitle, translated
+from core.transcription_config import TranscriptionConfig
+
+
+class _FakeTranscription(QObject):
+    status = Signal(str)
+    progress = Signal(float)
+    text = Signal(float, str)
+    audio = Signal(float, float)
+    language = Signal(str)
+    finished = Signal(list)
+    failed = Signal(str)
+    cancelled = Signal()
+    plan = {}
+
+    def __init__(self, params):
+        super().__init__()
+
+    def request_cancel(self):
+        pass
+
+    def run(self):
+        self.language.emit(self.plan["language"])
+        self.finished.emit(list(self.plan["segments"]))
+
+
+class _FakeTranslation(QObject):
+    status = Signal(str)
+    progress = Signal(float)
+    text = Signal(str)
+    finished = Signal(list)
+    failed = Signal(str)
+    cancelled = Signal()
+    plan = {}
+    started = []
+
+    def __init__(self, subs, **kw):
+        super().__init__()
+        self._subs = subs
+        self.kw = kw
+        _FakeTranslation.started.append(kw)
+
+    def request_cancel(self):
+        pass
+
+    def run(self):
+        how = self.plan.get("how", "ok")
+        if how == "cancel":
+            self.cancelled.emit()
+        elif how == "fail":
+            self.failed.emit("memoria finita")
+        else:
+            self.progress.emit(1.0)
+            self.finished.emit(self.plan["fn"](self._subs))
+
+
+@pytest.fixture
+def fakes(monkeypatch, tmp_path):
+    QApplication.instance() or QApplication(sys.argv)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(platform_support, "app_cache_dir", lambda: cache)
+    monkeypatch.setattr(platform_support, "legacy_cache_dirs", lambda: [])
+    import ui.progress_widget as prw
+    import ui.project_widget as pjw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _FakeTranscription)
+    monkeypatch.setattr(prw, "TranslationWorker", _FakeTranslation)
+    monkeypatch.setattr(pjw, "llama_unavailable_reason", lambda: "")
+    monkeypatch.setattr(pjw, "resolve_model", lambda custom="": tmp_path / "m.gguf")
+    released = []
+    import engine
+    monkeypatch.setattr(engine, "release_model", lambda: released.append(True))
+    _FakeTranscription.plan = {}
+    _FakeTranslation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs]}
+    _FakeTranslation.started = []
+
+    def transcription(segments, language):
+        _FakeTranscription.plan = {"segments": segments, "language": language}
+
+    def run_all(pw):
+        deadline = time.monotonic() + 5
+        idle = 0
+        while time.monotonic() < deadline and idle < 20:
+            QApplication.processEvents()
+            idle = 0 if pw.progress.is_running() else idle + 1
+            time.sleep(0.005)
+
+    return SimpleNamespace(transcription=transcription, run_all=run_all, released=released,
+                           translation=_FakeTranslation, tmp=tmp_path)
+
+
+@pytest.fixture
+def project(fakes, monkeypatch):
+    from ui.project_widget import ProjectWidget
+    pw = ProjectWidget(1, ffmpeg_ok=True, model_ok=True)
+    monkeypatch.setattr(pw, "_confirm_model_download", lambda model: True)
+    yield pw
+    pw.teardown()
+
+
+def _start(pw, tmp, language, target):
+    clip = tmp / "clip.mp4"
+    clip.write_bytes(b"x" * 10)
+    pw.home.apply_config(TranscriptionConfig(language=language, target_language=target))
+    pw.home._on_file_selected(str(clip))
+    pw._on_start_requested(str(clip), pw.home._get_settings())
+
+
+SEG = [{"start": 0.0, "end": 1.0, "text": "Hi."}]
+
+
+def test_english_video_is_translated_after_transcription(project, fakes):
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert [s.text for s in project.project.subtitles] == ["Ciao."]
+    assert project.project.subtitles[0].source_text == "Hi."
+    assert (project.project.source_language, project.project.target_language) == ("en", "it")
+    assert project.project.translation_model == "m"
+    assert fakes.released == [True]                       # Whisper liberato prima
+    kw = fakes.translation.started[0]
+    assert (kw["source_lang"], kw["target_lang"], kw["subtitle_format"]) == ("en", "it", "film")
+    assert project._segments_raw[0]["text"] == "Ciao."     # risultato ed editor tradotti
+
+
+def test_auto_detecting_english_translates(project, fakes):
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "auto", "it")
+    fakes.run_all(project)
+    assert project.project.is_translated()
+    assert fakes.translation.started[0]["source_lang"] == "en"
+
+
+def test_auto_detecting_italian_does_not_translate(project, fakes):
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao."}], "it")
+    _start(project, fakes.tmp, "auto", "it")
+    fakes.run_all(project)
+    assert fakes.translation.started == [] and not project.project.is_translated()
+    assert fakes.released == []
+
+
+def test_cancel_translation_opens_transcribed_project_and_autosave_exists(project, fakes):
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "cancel"}
+    statuses = []
+    project.status_text.connect(statuses.append)
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert [s.text for s in project.project.subtitles] == ["Hi."]
+    assert not project.project.is_translated()
+    assert project.autosave_path().exists()
+    assert any(s.startswith("Traduzione non fatta") for s in statuses)
+
+
+def test_failed_translation_keeps_transcription(project, fakes):
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "fail"}
+    statuses = []
+    project.status_text.connect(statuses.append)
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert [s.text for s in project.project.subtitles] == ["Hi."]
+    assert any("memoria finita" in s for s in statuses)
+
+
+def test_llama_missing_keeps_transcription(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "llama_unavailable_reason",
+                        lambda: "llama-cpp-python non installato")
+    fakes.transcription(SEG, "en")
+    statuses = []
+    project.status_text.connect(statuses.append)
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert fakes.translation.started == []
+    assert [s.text for s in project.project.subtitles] == ["Hi."]
+    assert "Traduzione non fatta: llama-cpp-python non installato" in statuses
+
+
+def test_download_is_asked_at_start_not_after(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "resolve_model", lambda custom="": None)
+    monkeypatch.setattr(pjw, "enough_space", lambda path: True)
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or 0)
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    assert len(asked) == 1 and "modello di traduzione" in asked[0]   # già all'avvio
+    fakes.run_all(project)
+    assert len(asked) == 1                                         # nessuna seconda domanda
+    assert fakes.translation.started == []                         # rifiutato: solo trascritto
+    assert [s.text for s in project.project.subtitles] == ["Hi."]
+
+
+def test_download_accepted_starts_translation_without_model_path(project, fakes,
+                                                                 monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "resolve_model", lambda custom="": None)
+    monkeypatch.setattr(pjw, "enough_space", lambda path: True)
+    monkeypatch.setattr(project, "_ask_translation_download",
+                        lambda config: "download")
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert fakes.translation.started[0]["model_path"] is None      # prima il download
+    assert project.project.is_translated()
+
+
+def test_no_question_when_languages_are_the_same(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "resolve_model", lambda custom="": None)
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or 0)
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao."}], "it")
+    _start(project, fakes.tmp, "it", "it")
+    fakes.run_all(project)
+    assert asked == []
+
+
+def test_progress_shows_translation_phase_and_summary(fakes):
+    from ui.progress_widget import ProgressWidget
+    progress = ProgressWidget()
+    progress.cfg_lbl.setText("large-v3  ·  Film")
+    progress.start_translation([Subtitle(0, 1, "Hi.")], model_path=Path("m.gguf"),
+                               subtitle_format="film", source_lang="en", target_lang="it",
+                               glossary=())
+    assert progress.phase_names()[-1] == "Traduzione in italiano"
+    assert progress.cfg_lbl.text().endswith("en → it")
+    fakes.run_all(SimpleNamespace(progress=progress))
+    assert progress.phase_states()[-1] == "done"
+
+
+def test_translation_speed_is_saved_for_the_home_estimate(project, fakes):
+    from PySide6.QtCore import QSettings
+    from core.translation_models import MODEL, SPEED_SETTINGS_KEY
+    key = SPEED_SETTINGS_KEY + str(MODEL["key"])
+    QSettings("VideoSRT", "v2").remove(key)
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert float(QSettings("VideoSRT", "v2").value(key)) >= 0
+    assert project.home._translate_secs_per_cue() > 0     # la Home legge la stessa chiave

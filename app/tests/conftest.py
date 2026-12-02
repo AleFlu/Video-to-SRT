@@ -147,3 +147,17 @@ def _no_unexpected_questions(monkeypatch):
         raise AssertionError(f"QMessageBox.question inattesa: {title!r} — {text!r}")
 
     monkeypatch.setattr(QMessageBox, "question", staticmethod(_question))
+
+    def _exec(box, *_a, **_k):
+        raise AssertionError(f"QMessageBox inattesa: {box.windowTitle()!r} — {box.text()!r}")
+
+    monkeypatch.setattr(QMessageBox, "exec", _exec)
+
+
+# Traduzione: come in CI, llama-cpp-python non c'è (niente domanda sul modello all'avvio
+# di una trascrizione "Automatica → italiano"). I test della traduzione lo rimettono.
+@pytest.fixture(autouse=True)
+def _no_translation_runtime(monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "llama_unavailable_reason",
+                        lambda: "llama-cpp-python non installato")

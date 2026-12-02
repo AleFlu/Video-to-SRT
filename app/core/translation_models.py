@@ -36,6 +36,11 @@ MODEL: Dict[str, Union[str, int, float]] = {
 # Margine sullo spazio libero oltre la dimensione del file
 SPACE_MARGIN = 1.10
 
+# Preferenze: secondi per sottotitolo misurati su questo computer (+ chiave del modello)
+# e file .gguf scelto a mano
+SPEED_SETTINGS_KEY = "progress/translate_secs_per_cue/"
+CUSTOM_PATH_SETTINGS_KEY = "translation/model_path"
+
 # Secondi di audio per sottotitolo, in media (film, fase 0): per stimare quanti
 # sottotitoli ci saranno da tradurre
 SECS_PER_SUBTITLE = 4.8

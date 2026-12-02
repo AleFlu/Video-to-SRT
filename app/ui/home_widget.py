@@ -47,7 +47,8 @@ from core.constants import (
 )
 from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, parse_glossary
 from core.translation_models import MODEL as TRANSLATION_MODEL
-from core.translation_models import llama_unavailable_reason, translation_minutes
+from core.translation_models import (
+    SPEED_SETTINGS_KEY, llama_unavailable_reason, translation_minutes)
 from ui.prefs import RECENT_KEY, add_recent, default_config, read_list
 from ui.widgets import DepsBanner, ElidedLabel, SwitchPill, ToggleSwitch, fmt_size
 from ui import icons, theme
@@ -62,8 +63,6 @@ SETTINGS_MAX_W = 600
 SOURCE_MIN_W = 440
 _SETTINGS_PANEL_W_KEY = "home/settings_width"
 _MORE_OPEN_KEY = "home/more_settings_open"      # "Altre impostazioni" aperte o chiuse
-# Secondi per sottotitolo tradotto misurati sul computer (scritti a fine traduzione)
-TRANSLATE_SPEED_KEY = "progress/translate_secs_per_cue/"
 
 # Lingua del video e dei sottotitoli: (etichetta, codice)
 VIDEO_LANGUAGES = (("Automatica", "auto"), ("Italiano", "it"), ("Inglese", "en"),
@@ -1210,7 +1209,8 @@ class HomeWidget(QWidget):
 
     def _translate_secs_per_cue(self) -> float:
         value = QSettings("VideoSRT", "v2").value(
-            TRANSLATE_SPEED_KEY + str(TRANSLATION_MODEL["key"]), TRANSLATION_MODEL["secs_per_cue"])
+            SPEED_SETTINGS_KEY + str(TRANSLATION_MODEL["key"]),
+            TRANSLATION_MODEL["secs_per_cue"])
         try:
             return max(0.1, float(value))
         except (TypeError, ValueError):

@@ -29,14 +29,18 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QLockFile, QSettings, QTimer, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QFileDialog,
 )
 
 import platform_support
 from core import export_formats
 from core.burn_in import BurnInWorker
 from core.subtitle_model import SubtitleProject
-from core.transcription_config import TranscriptionConfig, project_summary
+from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, project_summary
+from core.translation_models import (
+    CUSTOM_PATH_SETTINGS_KEY, MODEL as TRANSLATION_MODEL, cached_path, enough_space,
+    llama_unavailable_reason, resolve_model)
+from core.whisper_models import hub_cache_dir
 from core.v2srt_io import load_project, is_v2srt, save_project, EXTENSION as V2SRT_EXT
 from core import subtitle_render
 from core.word_timing import word_spans
@@ -209,6 +213,10 @@ class ProjectWidget(QWidget):
         self.progress.transcription_done.connect(self._on_transcription_done)
         self.progress.transcription_cancelled.connect(self._go_drop)
         self.progress.transcription_failed.connect(self._on_transcription_failed)
+        self.progress.translation_done.connect(self._on_translation_done)
+        self.progress.translation_cancelled.connect(
+            lambda: self._on_translation_stopped("annullata"))
+        self.progress.translation_failed.connect(self._on_translation_stopped)
 
         self.result.export_requested.connect(self.do_export)
         self.result.open_editor_requested.connect(self._on_open_editor)
@@ -311,11 +319,78 @@ class ProjectWidget(QWidget):
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         return answer == QMessageBox.Yes
 
+    def _ask_translation_download(self, config: TranscriptionConfig) -> str:
+        """Domanda all'avvio quando il modello di traduzione manca: "download", "file"
+        (un .gguf scelto a mano) oppure "no" (solo trascrizione)."""
+        gb = f"{int(TRANSLATION_MODEL['bytes']) / 1e9:.1f}".replace(".", ",")
+        need = ("Se il video non è in italiano serve il modello di traduzione"
+                if config.language == AUTO_LANGUAGE else "Serve il modello di traduzione")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Scaricare il modello di traduzione?")
+        box.setText(f"{need}.")
+        box.setInformativeText(
+            f"Gemma 4 E4B (Google, licenza {TRANSLATION_MODEL['license']}), da Hugging "
+            f"Face: circa {gb} GB, si scarica una volta sola e la traduzione resta sul "
+            "computer. Il download parte dopo la trascrizione.")
+        download = box.addButton("Scarica", QMessageBox.AcceptRole)
+        choose = box.addButton("Scegli file .gguf…", QMessageBox.ActionRole)
+        box.addButton("Solo trascrizione", QMessageBox.RejectRole)
+        box.setDefaultButton(download)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is download:
+            return "download"
+        if clicked is choose:
+            return "file"
+        return "no"
+
+    def _confirm_translation_download(self, config: TranscriptionConfig) -> bool:
+        """All'avvio, prima della trascrizione: True se la traduzione, quando servirà, si
+        potrà fare (modello presente, download accettato o file scelto). Con False la
+        trascrizione parte lo stesso e il progetto resta nella lingua del video."""
+        self._translation_model = None
+        self._translation_download = False
+        self._translation_declined = ""
+        target = config.target_language
+        if not target or config.language == target or llama_unavailable_reason():
+            return True                  # niente da chiedere (llama mancante: lo si dice dopo)
+        settings = QSettings("VideoSRT", "v2")
+        custom = settings.value(CUSTOM_PATH_SETTINGS_KEY, "")
+        path = resolve_model(custom if isinstance(custom, str) else "")
+        if path is not None:
+            self._translation_model = path
+            return True
+        answer = self._ask_translation_download(config)
+        if answer == "file":
+            chosen, _ = QFileDialog.getOpenFileName(
+                self, "Modello di traduzione", str(Path.home()), "Modello GGUF (*.gguf)")
+            path = resolve_model(chosen) if chosen else None
+            if path is not None and path.suffix.lower() == ".gguf":
+                settings.setValue(CUSTOM_PATH_SETTINGS_KEY, str(path))
+                self._translation_model = path
+                return True
+            self._translation_declined = "nessun file .gguf scelto"
+            return False
+        if answer == "download":
+            if not enough_space(hub_cache_dir()):
+                QMessageBox.warning(
+                    self, "Spazio insufficiente",
+                    "Sul disco non c'è posto per il modello di traduzione: si fa solo la "
+                    "trascrizione.")
+                self._translation_declined = "spazio insufficiente per il modello"
+                return False
+            self._translation_download = True
+            return True
+        self._translation_declined = "modello di traduzione non scaricato"
+        return False
+
     def _on_start_requested(self, source_path: str, settings: dict):
         if not self._confirm_model_download(settings.get("model_size", "")):
             return
         # Configurazione completa (parametri avanzati inclusi), ricordata come ultima usata
         config = self.home.current_config()
+        self._confirm_translation_download(config)
         write_config(QSettings("VideoSRT", "v2"), config, self.home.config_name())
         self._pending_config = config
         self._go_progress()
@@ -324,14 +399,90 @@ class ProjectWidget(QWidget):
         self.progress.start(source_path, settings, config=config)
 
     def _on_transcription_done(self, segments: list, source_path: str):
-        self._segments_raw = segments
-        self._source_path  = source_path
-        self._editor_loaded = False
+        detected = self.progress.detected_language()
+        if self._maybe_translate(segments, source_path, detected):
+            return
+        self._show_transcribed(segments, source_path)
+        note = getattr(self, "_translation_note", "")
+        if note:
+            self.status_text.emit(note)
 
+    def _install_transcribed(self, segments: list, source_path: str) -> None:
+        """Il progetto con i sottotitoli trascritti (prima di un'eventuale traduzione)."""
         self.project.load_from_segments(segments, source_path)
         config = getattr(self, "_pending_config", None) or TranscriptionConfig()
         self.project.subtitle_format = config.readability.subtitle_format
         self.project.speakers_setting = config.speakers
+        self.project.source_language = ""
+        self.project.target_language = ""
+        self.project.translation_model = ""
+
+    def _maybe_translate(self, segments: list, source_path: str, detected: str) -> bool:
+        """Se serve la traduzione la fa partire e restituisce True: il progetto
+        trascritto si salva subito nell'autosave e Whisper lascia la memoria al modello
+        di traduzione. False = si apre il progetto trascritto (``_translation_note`` dice
+        perché la traduzione non c'è, se serviva)."""
+        self._translation_note = ""
+        config = getattr(self, "_pending_config", None) or TranscriptionConfig()
+        if not config.needs_translation(detected):
+            return False
+        reason = llama_unavailable_reason() or getattr(self, "_translation_declined", "")
+        model = getattr(self, "_translation_model", None)
+        if not reason and model is None and not getattr(self, "_translation_download", False):
+            reason = "modello di traduzione non scaricato"
+        if reason:
+            self._translation_note = f"Traduzione non fatta: {reason}"
+            return False
+        self._install_transcribed(segments, source_path)
+        self._translation_source = (segments, source_path)
+        self._write_autosave_now()
+        import engine
+        engine.release_model()
+        source_lang = config.whisper_language or detected
+        self._translation_langs = (source_lang, config.target_language)
+        self.status_text.emit("Traduzione in corso…")
+        self.progress.start_translation(
+            list(self.project.subtitles), model_path=model,
+            subtitle_format=config.readability.subtitle_format, source_lang=source_lang,
+            target_lang=config.target_language, glossary=config.decoding.glossary)
+        return True
+
+    def _on_translation_done(self, subs: list) -> None:
+        segments, source_path = self._translation_source
+        self._show_transcribed([s.to_dict() for s in subs], source_path)
+        source_lang, target_lang = self._translation_langs
+        model = (self.progress.translation_model_path() or self._translation_model
+                 or cached_path())
+        self.project.source_language = source_lang
+        self.project.target_language = target_lang
+        self.project.translation_model = Path(model).stem if model else str(
+            TRANSLATION_MODEL["key"])
+        self._refresh_project_info()
+        self._write_autosave_now()
+        self.status_text.emit(f"{len(subs)} sottotitoli · Traduzione completata")
+
+    def _on_translation_stopped(self, reason: str) -> None:
+        """Traduzione annullata o fallita: si apre il progetto trascritto, mai vuoto."""
+        segments, source_path = self._translation_source
+        self._show_transcribed(segments, source_path)
+        self.status_text.emit(f"Traduzione non fatta: {reason}")
+
+    def _write_autosave_now(self) -> None:
+        """Autosave subito (fra trascrizione e traduzione passano minuti)."""
+        try:
+            _ensure_session_lock()
+            save_project(self.project, str(self.autosave_path()))
+        except Exception:
+            logger.warning("Scrittura autosave fallita: %s", self.autosave_path(),
+                           exc_info=True)
+
+    def _show_transcribed(self, segments: list, source_path: str) -> None:
+        """Risultato, editor e stato a fine lavoro (trascrizione, o traduzione)."""
+        self._segments_raw = segments
+        self._source_path  = source_path
+        self._editor_loaded = False
+
+        self._install_transcribed(segments, source_path)
         self._refresh_project_info()
         self._set_caption_style(
             subtitle_render.default_caption_style(self.project.subtitle_format))

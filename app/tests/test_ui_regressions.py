@@ -443,6 +443,7 @@ class _FakeWorker(QObject):
     progress = Signal(float)
     text = Signal(float, str)
     audio = Signal(float, float)
+    language = Signal(str)
     finished = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
