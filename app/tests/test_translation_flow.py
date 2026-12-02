@@ -7,6 +7,7 @@ inglese esce tradotto, l'italiano rilevato no, annullare lascia il progetto tras
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,13 +57,17 @@ class _FakeTranslation(QObject):
         super().__init__()
         self._subs = subs
         self.kw = kw
+        self._stop = threading.Event()
         _FakeTranslation.started.append(kw)
 
     def request_cancel(self):
-        pass
+        self._stop.set()
 
     def run(self):
         how = self.plan.get("how", "ok")
+        if how == "wait":                       # gira finché non lo si ferma
+            self._stop.wait(5)
+            how = "cancel"
         if how == "cancel":
             self.cancelled.emit()
         elif how == "fail":
@@ -278,3 +283,26 @@ def test_transcription_only_with_automatic_is_remembered(project, fakes, monkeyp
     _start(project, fakes.tmp, "en", "it")                    # lingua straniera scelta a mano
     fakes.run_all(project)
     assert len(asked) == 2                                    # lì si chiede ancora
+
+
+def test_translation_after_transcription_is_running_and_can_be_stopped(project, fakes):
+    # Prova vera del 2 dicembre: il secondo slot collegato a "finished" della trascrizione
+    # ripuliva il thread della traduzione appena partita (UI ferma 3 s, Interrompi senza
+    # effetto, chiusura del tab senza domanda)
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "wait"}
+    _start(project, fakes.tmp, "en", "it")
+    deadline = time.monotonic() + 5
+    while not fakes.translation.started and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    t0 = time.monotonic()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert time.monotonic() - t0 < 1.5                    # nessuna attesa bloccante
+    assert project.progress.is_running()
+    project.progress.request_stop()
+    fakes.run_all(project)
+    assert not project.progress.is_running()
+    assert [s.text for s in project.project.subtitles] == ["Hi."]

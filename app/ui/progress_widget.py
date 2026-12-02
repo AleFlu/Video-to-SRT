@@ -734,7 +734,10 @@ class ProgressWidget(QWidget):
         self._worker.failed.connect(self._on_failed)
         self._worker.cancelled.connect(self._on_cancelled)
 
-        for sig in (self._worker.finished, self._worker.failed, self._worker.cancelled):
+        # "finished" no: `_on_finished` ripulisce da sé prima di avvisare, perché chi riceve
+        # l'avviso può far partire subito la traduzione; un `_cleanup` dopo di lui
+        # fermerebbe il thread della traduzione appena nato
+        for sig in (self._worker.failed, self._worker.cancelled):
             sig.connect(self._cleanup)
 
         self._thread.start()
