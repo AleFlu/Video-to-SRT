@@ -120,3 +120,34 @@ def test_estimate_without_llama_adds_no_translation(home, monkeypatch, tmp_path)
     home.apply_config(TranscriptionConfig(language="en", target_language="it"))
     home._update_estimate()
     assert home._estimate_lbl.text() == same          # la traduzione non si farà
+
+
+def test_more_settings_background_matches_the_panel(monkeypatch, tmp_path):
+    """Aperte, le "Altre impostazioni" hanno lo sfondo del pannello: prima il contenitore
+    prendeva il fondo generico dell'app (più scuro) e il pannello sembrava a chiazze."""
+    from PySide6.QtCore import QPoint
+
+    from ui import theme
+    app = QApplication.instance() or QApplication(sys.argv)
+    monkeypatch.setattr(platform_support, "app_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(platform_support, "legacy_cache_dirs", lambda: [])
+    old_ss, old_pal, old_theme = app.styleSheet(), app.palette(), theme.get_theme()
+    theme.apply_theme(app, "dark")
+    try:
+        from ui.home_widget import HomeWidget
+        w = HomeWidget()
+        w.resize(1280, 800)
+        w._more_box.set_open(True)
+        w.show()
+        QApplication.processEvents()
+        card = w._settings_card
+        img = card.grab().toImage()
+        row = w.model_combo.parentWidget()             # riga "Modello Whisper"
+        # margine superiore della riga: lì si vede solo lo sfondo dietro
+        p = row.mapTo(card, QPoint(row.width() // 2, 4))
+        assert img.pixelColor(p).name() == theme.c("panel", "dark")
+        w.close()
+    finally:
+        app.setStyleSheet(old_ss)
+        app.setPalette(old_pal)
+        theme.set_theme(old_theme)

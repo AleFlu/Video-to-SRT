@@ -333,6 +333,10 @@ class _MoreBox(QWidget):
         hl.addStretch(1)
         lay.addWidget(head)
         self.content = QWidget()
+        # Un QWidget semplice prende il fondo generico dell'app (più scuro del pannello):
+        # trasparente, e con il selettore perché la regola non passi ai widget contenuti
+        self.content.setObjectName("moreContent")
+        self.content.setStyleSheet("QWidget#moreContent { background: transparent; }")
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.setSpacing(0)
