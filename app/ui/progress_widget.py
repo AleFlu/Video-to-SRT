@@ -439,7 +439,10 @@ class ProgressWidget(QWidget):
 
         # ── Colonna sinistra ──────────────────────────────────────────────────
         left_w = QWidget()
-        left_w.setStyleSheet("background: transparent;")
+        left_w.setObjectName("progressLeft")
+        # con il selettore: senza, lo stile vale anche per i figli e toglie lo sfondo ai
+        # pulsanti "primary" (Torna alla Home appariva come un riquadro vuoto)
+        left_w.setStyleSheet("QWidget#progressLeft { background: transparent; }")
         root = QVBoxLayout(left_w)
         root.setContentsMargins(40, 36, 40, 36)
         root.setSpacing(0)

@@ -378,3 +378,16 @@ def test_result_screen_says_transcription_when_not_translated(project, fakes):
     fakes.run_all(project)
     assert project.result.title_lbl.text() == "Trascrizione completata"
     assert project.result._prev_note.text() == "Trascrizione originale, sola lettura"
+
+
+def test_home_button_is_not_covered_by_a_container_style(fakes):
+    # Nell'app vera "Torna alla Home" era un riquadro vuoto: la colonna sinistra aveva
+    # "background: transparent;" senza selettore, che in Qt vale anche per i figli e
+    # toglieva lo sfondo al pulsante "primary"
+    from ui.progress_widget import ProgressWidget
+    progress = ProgressWidget()
+    w = progress.home_btn.parentWidget()
+    while w is not None and w is not progress:
+        sheet = w.styleSheet().strip()
+        assert not sheet or "{" in sheet, (w.objectName(), sheet)
+        w = w.parentWidget()
