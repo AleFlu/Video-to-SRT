@@ -33,6 +33,8 @@ LANGUAGE_NAMES: Dict[str, str] = {
 CONTEXT_LINES = 10
 
 _NUMBERED = re.compile(r"^\s*(\d+)[.)]\s*(?:\[max \d+\]\s*)?(.*?)\s*$")
+_LEADING_NUMBER = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:\[max \d+\]\s*)?")
+_LABEL = re.compile(r"^(?:shortened\s+)?subtitle\s*:\s*", re.IGNORECASE)
 
 
 @dataclass
@@ -98,28 +100,59 @@ def build_condense_prompt(source: str, translation: str, budget: int, target_lan
     ])
 
 
-def parse_numbered(reply: str, n: int) -> Optional[List[str]]:
-    """Le ``n`` righe tradotte di una risposta, in ordine, oppure None se i numeri non
-    sono esattamente 1..n, ognuno una volta. Le righe non numerate (preamboli, saluti)
-    si ignorano; un "[max N]" ripetuto dal modello si toglie."""
-    found: Dict[int, str] = {}
+def _entries(reply: str) -> List[Tuple[int, str]]:
+    """Le righe numerate della risposta, in ordine, come (numero, testo). Una riga non
+    numerata tra due numerate (dialogo, risposta andata a capo) si unisce a quella prima;
+    quelle prima della prima numerata e dopo l'ultima (preamboli, saluti) si scartano.
+    Un "[max N]" ripetuto dal modello si toglie."""
+    entries: List[Tuple[int, str]] = []
+    pending: List[str] = []
     for line in reply.splitlines():
         m = _NUMBERED.match(line)
-        if not m:
-            continue
-        k = int(m.group(1))
-        if k in found:
-            return None
-        found[k] = m.group(2)
-    if sorted(found) != list(range(1, n + 1)):
+        if m:
+            if entries and pending:
+                k, text = entries[-1]
+                entries[-1] = (k, _flat(" ".join([text, *pending])))
+            pending = []
+            entries.append((int(m.group(1)), m.group(2)))
+        elif line.strip():
+            pending.append(line.strip())
+    return entries
+
+
+def parse_numbered(reply: str, n: int) -> Optional[List[str]]:
+    """Le ``n`` righe tradotte di una risposta, in ordine, oppure None se i numeri non
+    sono esattamente 1..n, ognuno una volta."""
+    entries = _entries(reply)
+    if sorted(k for k, _ in entries) != list(range(1, n + 1)):
         return None
+    found = dict(entries)
     return [found[k] for k in range(1, n + 1)]
 
 
-def _first_line(reply: str) -> str:
+def _single_line(reply: str) -> str:
+    """Ultima risorsa per un blocco da un solo sottotitolo con la numerazione sbagliata:
+    la riga 1 se c'è, l'unica riga numerata se è una sola, altrimenti tutta la risposta
+    su una riga, senza numero iniziale né "[max N]"."""
+    entries = _entries(reply)
+    found = dict(reversed(entries))           # a parità di numero vince la prima
+    if 1 in found:
+        return found[1]
+    if len(entries) == 1:
+        return entries[0][1]
+    return _LEADING_NUMBER.sub("", _flat(reply))
+
+
+def _condensed(reply: str) -> str:
+    """Il sottotitolo accorciato dalla risposta: la prima riga che non è un preambolo
+    (finisce con ":"), senza l'etichetta "Subtitle:" e senza virgolette intorno."""
     for line in reply.splitlines():
-        if line.strip():
-            return line.strip()
+        line = line.strip()
+        if not line or line.endswith(":"):
+            continue
+        line = _LABEL.sub("", line).strip().strip("\"'“”«»").strip()
+        if line:
+            return line
     return ""
 
 
@@ -138,7 +171,7 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
         if len(line) <= budgets[i]:
             return line
         stats.condense_requests += 1
-        shorter = _first_line(complete(
+        shorter = _condensed(complete(
             build_condense_prompt(texts[i], line, budgets[i], target_lang)))
         if shorter and len(shorter) < len(line):
             line = shorter
@@ -158,7 +191,7 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
             run(mid, hi, False)
             return
         if lines is None:
-            lines = [_flat(reply)]
+            lines = [_single_line(reply)]
         elif first:
             stats.blocks_ok_first += 1
         out.extend(condense(lo + k, line) for k, line in enumerate(lines))

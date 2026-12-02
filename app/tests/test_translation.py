@@ -47,6 +47,39 @@ def test_parse_rejects_wrong_numbering(reply):
     assert parse_numbered(reply, 2) is None
 
 
+def test_parse_joins_wrapped_lines_to_the_previous_number():
+    """Una riga a capo tra due numerate (dialogo, risposta spezzata) resta nella stessa
+    traduzione; si tolgono solo le righe prima della prima e dopo l'ultima."""
+    reply = "Ecco:\n1. - Ciao.\n- Ehi.\n2. Ciao a\ntutti\n3. x\nFine."
+    assert parse_numbered(reply, 3) == ["- Ciao. - Ehi.", "Ciao a tutti", "x"]
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ("11. Ciao.", "Ciao."),                       # numero sbagliato, una sola riga
+    ("1. Ciao.\n2. Extra", "Ciao."),              # continuazione inventata
+    ("[max 40] Ciao.", "Ciao."),                  # limite ripetuto senza numero
+    ("Ciao\na tutti", "Ciao a tutti"),            # niente numeri: tutta la risposta
+])
+def test_single_line_fallback_strips_numbers_and_limits(reply, expected):
+    lines, _ = translate_cues(["hi"], [40], lambda p: reply, source_lang="en",
+                              target_lang="it")
+    assert lines == [expected]
+
+
+@pytest.mark.parametrize("reply", [
+    "Here is the shortened subtitle:\nbreve",
+    "Subtitle: breve",
+    "\"breve\"",
+])
+def test_condense_skips_preamble_label_and_quotes(reply):
+    def complete(prompt):
+        return "1. " + "x" * 30 if "[max " in prompt else reply
+
+    lines, stats = translate_cues(["hi"], [20], complete, source_lang="en",
+                                  target_lang="it")
+    assert lines == ["breve"] and stats.over_budget == 0
+
+
 def test_wrong_count_splits_the_block_and_keeps_order():
     calls = []
 
