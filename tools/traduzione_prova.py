@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import gc
 import json
-import resource
 import sys
 import time
 from collections import Counter
@@ -38,6 +37,7 @@ from typing import Callable, Dict, List, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
 from core.translator import LlamaTranslator, gemma4_turn  # noqa: E402
+from platform_support import peak_rss_bytes  # noqa: E402
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".mp3", ".wav", ".m4a"}
 CHRF_ORDER = 6
@@ -158,8 +158,7 @@ def load_model(path: Path) -> Callable[[str], str]:
 
 
 def peak_rss_mb() -> float:
-    # macOS: ru_maxrss è in byte (su Linux in KB)
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024, 1)
+    return round(peak_rss_bytes() / 1024 / 1024, 1)
 
 
 def write_srt(rows: Sequence[Tuple[float, float, str]], path: Path) -> None:

@@ -83,6 +83,43 @@ def total_ram_bytes() -> int:
         return 0
 
 
+def peak_rss_bytes() -> int:
+    """Memoria di picco usata da questo processo, in byte (0 se non si riesce a leggerla)."""
+    try:
+        if IS_WIN:
+            import ctypes
+            from ctypes import wintypes
+
+            class _Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+
+            counters = _Counters()
+            counters.cb = ctypes.sizeof(_Counters)
+            psapi = ctypes.WinDLL("psapi")
+            psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
+                                                   wintypes.DWORD]
+            kernel32 = ctypes.WinDLL("kernel32")
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            if psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(),
+                                          ctypes.byref(counters), counters.cb):
+                return int(counters.PeakWorkingSetSize)
+            return 0
+        import resource  # solo macOS/Linux
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(peak) if IS_MAC else int(peak) * 1024   # Linux: KB, macOS: byte
+    except (OSError, ValueError, AttributeError, ImportError):
+        return 0
+
+
 def ffmpeg_executable_name() -> str:
     """Nome dell'eseguibile ffmpeg per il sistema corrente."""
     return "ffmpeg.exe" if IS_WIN else "ffmpeg"

@@ -206,3 +206,13 @@ def test_mac_font_stacks_exact(monkeypatch):
     monkeypatch.setattr(ps, "IS_WIN", False)
     assert ps.font_stack_ui() == '"IBM Plex Sans", ".AppleSystemUIFont", "Helvetica Neue"'
     assert ps.font_stack_mono() == '"IBM Plex Mono", "Menlo", "Monaco"'
+
+
+def test_peak_rss_bytes_is_plausible():
+    # memoria di picco di questo processo: Python + PySide6 ne usano decine di MB, mai
+    # più della RAM del computer (su Windows mancava: tools/traduzione_prova.py non partiva)
+    peak = ps.peak_rss_bytes()
+    assert 10 * 1024 ** 2 < peak
+    ram = ps.total_ram_bytes()
+    if ram:
+        assert peak < ram
