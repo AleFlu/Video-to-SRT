@@ -24,9 +24,13 @@ from core import whisper_models as wm
 
 # Funzioni a livello di modulo: il processo figlio le ritrova importando questo file
 
-def _write_pid_and_wait(path: str) -> None:
-    Path(path).write_text(str(os.getpid()), encoding="utf-8")
-    time.sleep(60)
+def _beat_forever(path: str) -> None:
+    """Scrive pid e un contatore ogni 50 ms, finché qualcuno non ferma il processo."""
+    n = 0
+    while True:
+        n += 1
+        Path(path).write_text(f"{os.getpid()} {n}", encoding="utf-8")
+        time.sleep(0.05)
 
 
 def _fail(message: str) -> None:
@@ -37,38 +41,25 @@ def _write(path: str) -> None:
     Path(path).write_text("fatto", encoding="utf-8")
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def test_cancel_stops_the_download_process(tmp_path):
-    pid_file = tmp_path / "pid"
+    beat = tmp_path / "beat"
     cancel = threading.Event()
-    ticks = []
 
     def on_tick():
-        ticks.append(1)
-        if pid_file.exists():
+        if beat.exists():
             cancel.set()
 
     started = time.monotonic()
     with pytest.raises(wm.DownloadCancelled):
-        wm.run_fetch(_write_pid_and_wait, (str(pid_file),), label="prova",
+        wm.run_fetch(_beat_forever, (str(beat),), label="prova",
                      cancel_event=cancel, poll_s=0.05, on_tick=on_tick)
-    pid = int(pid_file.read_text(encoding="utf-8"))
-    assert pid != os.getpid()                        # era davvero un altro processo
     assert time.monotonic() - started < 30
-    for _ in range(50):
-        if not _alive(pid):
-            break
-        time.sleep(0.1)
-    assert not _alive(pid)                           # e non scarica più
+    pid = int(beat.read_text(encoding="utf-8").split()[0])
+    assert pid != os.getpid()                        # era davvero un altro processo
+    # (senza os.kill: su Windows non controlla un processo, lo termina)
+    last = beat.read_text(encoding="utf-8")
+    time.sleep(0.5)
+    assert beat.read_text(encoding="utf-8") == last  # fermo: non scarica più
 
 
 def test_error_in_the_process_comes_back_as_text(tmp_path):
