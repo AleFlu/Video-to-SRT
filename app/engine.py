@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import itertools
 import logging
+import mmap
 import os
 import re
 import shutil
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -429,11 +431,52 @@ def preprocess_audio(
 # ============================================================
 # Modello: caricamento e cache
 # ============================================================
+_SHARED_LIB_SUFFIXES = (".dll", ".so", ".dylib")
+
+
+def _is_shared_lib(path: Path) -> bool:
+    name = path.name.lower()
+    return name.endswith(_SHARED_LIB_SUFFIXES) or ".so." in name
+
+
+@lru_cache(maxsize=4)
+def _ct2_uses_rocm(package_dir: str) -> bool:
+    """
+    True se la build di CTranslate2 installata è quella ROCm (GPU AMD): una delle sue
+    librerie è collegata al runtime HIP (``amdhip64``). Le wheel Linux tengono le librerie
+    in ``ctranslate2.libs`` accanto al pacchetto. Letto una volta sola per cartella.
+    """
+    pkg = Path(package_dir)
+    for folder in (pkg, pkg.parent / f"{pkg.name}.libs"):
+        if not folder.is_dir():
+            continue
+        for lib in folder.iterdir():
+            if not lib.is_file() or not _is_shared_lib(lib):
+                continue
+            try:
+                with open(lib, "rb") as fh, \
+                        mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                    if data.find(b"amdhip64") >= 0:
+                        return True
+            except (OSError, ValueError):  # file vuoto o illeggibile
+                continue
+    return False
+
+
 def get_optimal_device() -> Tuple[str, str]:
-    """``("cuda", "float16")`` se CTranslate2 vede una GPU CUDA, altrimenti CPU int8."""
+    """
+    GPU se CTranslate2 ne vede una, altrimenti CPU int8.
+
+    NVIDIA (build CUDA): float16. AMD (build ROCm): int8_float16, perché sulla RX 9070 XT
+    float16 saltava frasi intere (large-v3, 9 clip FLEURS italiane: WER 4,7 % contro 2,4 %,
+    punti e "?" 92 % contro 95 %) al costo di circa il 40 % di tempo in più.
+    """
     try:
         import ctranslate2
         if ctranslate2.get_cuda_device_count() > 0:
+            pkg_file = getattr(ctranslate2, "__file__", None)
+            if pkg_file and _ct2_uses_rocm(str(Path(pkg_file).parent)):
+                return "cuda", "int8_float16"
             return "cuda", "float16"
     except Exception as e:  # noqa: BLE001 — in assenza di CUDA si usa la CPU
         logger.debug("Rilevamento CUDA non riuscito: %s", e)
