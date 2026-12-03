@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.constants import SUPPORTED_AUDIO_EXTS
 from core.transcription_worker import TranscriptionWorker
-from core.translation_models import MODEL as TRANSLATION_MODEL, SPEED_SETTINGS_KEY
+from core.translation_models import speed_key
 from core.translation_worker import TranslationWorker
 from ui.widgets import ElidedLabel
 from ui import icons, theme
@@ -999,7 +999,8 @@ class ProgressWidget(QWidget):
         self._show_stop_button()
         self.stop_btn.setEnabled(True)
         self.stop_btn.setToolTip("Interrompi la traduzione  (Esc)")
-        self._tr_info = (time.monotonic(), len(subs), model_path is not None)
+        # la velocità si misura solo senza download e vale per quel file di modello
+        self._tr_info = (time.monotonic(), len(subs), model_path)
         self._append_log(f"--- {name}: {len(subs)} sottotitoli ---")
 
         self._thread = QThread(self)
@@ -1044,11 +1045,10 @@ class ProgressWidget(QWidget):
 
     def _on_tr_finished(self, subs: list):
         if self._tr_info is not None:
-            t0, n, speed_ok = self._tr_info
-            if speed_ok and n:
+            t0, n, model_path = self._tr_info
+            if model_path is not None and n:
                 QSettings("VideoSRT", "v2").setValue(
-                    SPEED_SETTINGS_KEY + str(TRANSLATION_MODEL["key"]),
-                    round((time.monotonic() - t0) / n, 3))
+                    speed_key(model_path), round((time.monotonic() - t0) / n, 3))
         self._tr_info = None
         self.progress.setValue(1000)
         self._set_pct(100)

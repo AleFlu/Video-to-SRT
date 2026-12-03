@@ -38,7 +38,7 @@ from core.burn_in import BurnInWorker
 from core.subtitle_model import SubtitleProject
 from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, project_summary
 from core.translation_models import (
-    CUSTOM_PATH_SETTINGS_KEY, MODEL as TRANSLATION_MODEL, cached_path, enough_space,
+    CUSTOM_PATH_SETTINGS_KEY, cached_path, current_key, current_model, enough_space,
     llama_unavailable_reason, resolve_model)
 from core.undo_commands import ReplaceSubtitlesCommand
 from core.whisper_models import hub_cache_dir
@@ -79,6 +79,16 @@ def _ensure_session_lock() -> None:
         _session_lock = lock
     else:
         logger.warning("Lock di sessione non acquisito: %s", path)
+
+
+def translation_download_text() -> str:
+    """Testo della domanda di download: il modello giusto per la memoria di questo
+    computer (``core.translation_models.current_model``) e quanto pesa."""
+    info = current_model()
+    gb = f"{int(info['bytes']) / 1e9:.1f}".replace(".", ",")
+    return (f"{info['name']} (Google, licenza {info['license']}), da Hugging Face: circa "
+            f"{gb} GB, si scarica una volta sola e la traduzione resta sul computer. Il "
+            "download parte dopo la trascrizione.")
 
 
 def autosave_name(project_number: int) -> str:
@@ -328,17 +338,13 @@ class ProjectWidget(QWidget):
     def _ask_translation_download(self, config: TranscriptionConfig) -> str:
         """Domanda all'avvio quando il modello di traduzione manca: "download", "file"
         (un .gguf scelto a mano) oppure "no" (solo trascrizione)."""
-        gb = f"{int(TRANSLATION_MODEL['bytes']) / 1e9:.1f}".replace(".", ",")
         need = ("Se il video non è in italiano serve il modello di traduzione"
                 if config.language == AUTO_LANGUAGE else "Serve il modello di traduzione")
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question)
         box.setWindowTitle("Scaricare il modello di traduzione?")
         box.setText(f"{need}.")
-        box.setInformativeText(
-            f"Gemma 4 E4B (Google, licenza {TRANSLATION_MODEL['license']}), da Hugging "
-            f"Face: circa {gb} GB, si scarica una volta sola e la traduzione resta sul "
-            "computer. Il download parte dopo la trascrizione.")
+        box.setInformativeText(translation_download_text())
         download = box.addButton("Scarica", QMessageBox.AcceptRole)
         choose = box.addButton("Scegli file .gguf…", QMessageBox.ActionRole)
         box.addButton("Solo trascrizione", QMessageBox.RejectRole)
@@ -467,8 +473,7 @@ class ProjectWidget(QWidget):
                  or cached_path())
         self.project.source_language = source_lang
         self.project.target_language = target_lang
-        self.project.translation_model = Path(model).stem if model else str(
-            TRANSLATION_MODEL["key"])
+        self.project.translation_model = Path(model).stem if model else current_key()
 
     def _on_translation_done(self, subs: list) -> None:
         if self._translation_from_editor:

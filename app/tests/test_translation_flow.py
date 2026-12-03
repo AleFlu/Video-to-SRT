@@ -255,16 +255,40 @@ def test_progress_shows_translation_phase_and_summary(fakes):
     assert progress.phase_states()[-1] == "done"
 
 
-def test_translation_speed_is_saved_for_the_home_estimate(project, fakes):
+def test_translation_speed_is_saved_for_the_model_used(project, fakes):
     from PySide6.QtCore import QSettings
-    from core.translation_models import MODEL, SPEED_SETTINGS_KEY
-    key = SPEED_SETTINGS_KEY + str(MODEL["key"])
+    from core.translation_models import speed_key
+    key = speed_key(fakes.tmp / "m.gguf")                 # una velocità per file di modello
     QSettings("VideoSRT", "v2").remove(key)
     fakes.transcription(SEG, "en")
     _start(project, fakes.tmp, "en", "it")
     fakes.run_all(project)
     assert float(QSettings("VideoSRT", "v2").value(key)) >= 0
-    assert project.home._translate_secs_per_cue() > 0     # la Home legge la stessa chiave
+
+
+def test_home_estimate_starts_from_the_model_for_this_computer(project, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from core import translation_models as tm
+    monkeypatch.setitem(tm._ram_cache, "ram", 32 * 1024 ** 3)
+    QSettings("VideoSRT", "v2").remove(tm.speed_key(None))
+    assert project.home._translate_secs_per_cue() == \
+        tm.MODELS["gemma-4-26B-A4B-it-Q4_0"]["secs_per_cue"]
+    QSettings("VideoSRT", "v2").setValue(tm.speed_key(None), 2.5)
+    assert project.home._translate_secs_per_cue() == 2.5   # poi la velocità misurata
+    QSettings("VideoSRT", "v2").remove(tm.speed_key(None))
+
+
+@pytest.mark.parametrize("ram_gib, name, size", [
+    (8, "Gemma 4 E4B ", "4,6 GB"), (16, "Gemma 4 E4B (Q8)", "8,0 GB"),
+    (32, "Gemma 4 26B", "14,6 GB"),
+])
+def test_download_question_names_the_model_for_this_computer(monkeypatch, ram_gib, name,
+                                                             size):
+    from core import translation_models as tm
+    from ui.project_widget import translation_download_text
+    monkeypatch.setitem(tm._ram_cache, "ram", ram_gib * 1024 ** 3)
+    text = translation_download_text()
+    assert name in text and f"circa {size}" in text
 
 
 def test_transcription_only_with_automatic_is_remembered(project, fakes, monkeypatch):

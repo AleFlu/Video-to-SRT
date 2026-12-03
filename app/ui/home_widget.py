@@ -46,9 +46,9 @@ from core.constants import (
     SUPPORTED_AUDIO_EXTS, SUPPORTED_MEDIA_EXTS, SUPPORTED_SUBTITLE_EXTS,
 )
 from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, parse_glossary
-from core.translation_models import MODEL as TRANSLATION_MODEL
 from core.translation_models import (
-    SPEED_SETTINGS_KEY, llama_unavailable_reason, translation_minutes)
+    CUSTOM_PATH_SETTINGS_KEY, SPEED_SETTINGS_KEY, default_secs_per_cue,
+    llama_unavailable_reason, resolve_model, speed_key, translation_minutes)
 from ui.prefs import RECENT_KEY, add_recent, default_config, read_list
 from ui.widgets import DepsBanner, ElidedLabel, SwitchPill, ToggleSwitch, fmt_size
 from ui import icons, theme
@@ -1216,13 +1216,16 @@ class HomeWidget(QWidget):
         return bool(target) and self.lang_combo.currentData() != target
 
     def _translate_secs_per_cue(self) -> float:
-        value = QSettings("VideoSRT", "v2").value(
-            SPEED_SETTINGS_KEY + str(TRANSLATION_MODEL["key"]),
-            TRANSLATION_MODEL["secs_per_cue"])
+        """Secondi per sottotitolo del modello che si userà (scelto a mano o quello per
+        questo computer): misurati, o la stima di partenza del catalogo."""
+        settings = QSettings("VideoSRT", "v2")
+        custom = settings.value(CUSTOM_PATH_SETTINGS_KEY, "")
+        key = speed_key(resolve_model(custom if isinstance(custom, str) else ""))
+        default = default_secs_per_cue(key[len(SPEED_SETTINGS_KEY):])
         try:
-            return max(0.1, float(value))
+            return max(0.1, float(settings.value(key, default)))
         except (TypeError, ValueError):
-            return float(TRANSLATION_MODEL["secs_per_cue"])
+            return default
 
     def _on_languages_changed(self, *_):
         # Con "Automatica" non si sa ancora se servirà tradurre: niente avviso (con i

@@ -195,8 +195,10 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   (`SPEAKER_SECS_PER_MIN`, ~10 s per minuto di audio); resta anche con REEL (interviste).
 - **Traduzione** (design in `docs/superpowers/specs/2026-12-01-traduzione-design.md`, misure in
   `docs/plans/traduzione-fase0-risultati.md`): video in un'altra lingua → sottotitoli italiani,
-  in locale con Gemma 4 E4B Q4_0 (`core.translation_models.MODEL`, ~4,6 GB da Hugging Face,
-  scaricato una volta dopo la domanda all'avvio, oppure un `.gguf` scelto a mano in
+  in locale con Gemma 4 scelto in base alla memoria (`core.translation_models.MODELS`:
+  E4B Q4_0 4,6 GB sotto i 16 GB, E4B Q8_0 8 GB da 16, 26B-A4B Q4_0 14,6 GB da 24; si usa il
+  migliore già scaricato che ci sta, `current_key`; nei test la memoria è fissa a 8 GB),
+  da Hugging Face, scaricato una volta dopo la domanda all'avvio, oppure un `.gguf` scelto a mano in
   `translation/model_path`) via llama-cpp-python (`core.translator.LlamaTranslator`, turni
   `<|turn>user … <turn|>`: `gemma4_turn`). Flusso: Avvia → trascrizione → (`language` del
   worker, `needs_translation`) → autosave subito → `engine.release_model()` (un solo modello

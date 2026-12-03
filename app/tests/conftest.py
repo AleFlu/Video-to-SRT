@@ -129,6 +129,9 @@ def isolated_model_cache(tmp_path_factory, monkeypatch) -> Path:
         (snap / "model.bin").write_bytes(b"")
 
     monkeypatch.setattr(whisper_models, "_fetch", _fake_fetch)
+    # Traduzione: memoria fissa di 8 GB (il modello della fase 0, come su un M1 8 GB)
+    from core import translation_models
+    monkeypatch.setitem(translation_models._ram_cache, "ram", 8 * 1024 ** 3)
     try:
         import engine
     except ImportError:
