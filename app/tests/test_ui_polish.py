@@ -710,10 +710,16 @@ def test_autosave_name_is_per_process(app, _isolate):
     assert autosave_in_use(path)                       # questo processo è vivo
     assert not autosave_in_use(_isolate / "autosave_7.v2srt")   # nome storico
     stale = _isolate / "session_999999.lock"
-    from PySide6.QtCore import QSysInfo
-    # formato QLockFile: pid, nome app, host — stesso host, processo inesistente
-    stale.write_text(f"999999\n{QApplication.applicationName()}\n"
-                     f"{QSysInfo.machineHostName()}\n")
+    from PySide6.QtCore import QLockFile
+    # lock scritto da Qt (host e righe in più nel formato del sistema: su Windows il nome
+    # del computer è in maiuscolo e c'è l'id della macchina), poi pid di un processo
+    # inesistente: stesso host, proprietario sparito
+    real = QLockFile(str(_isolate / "real.lock"))
+    assert real.lock()
+    lines = (_isolate / "real.lock").read_bytes().split(b"\n")
+    real.unlock()
+    lines[0] = b"999999"
+    stale.write_bytes(b"\n".join(lines))
     assert not autosave_in_use(_isolate / "autosave_999999_1.v2srt")
     pw.teardown()
     pw.deleteLater()
