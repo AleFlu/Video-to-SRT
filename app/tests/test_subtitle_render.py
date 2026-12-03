@@ -19,6 +19,15 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from core import subtitle_render as r
 
 
+@pytest.fixture(autouse=True)
+def _app_fonts(app):
+    """IBM Plex registrati come fa l'app all'avvio: senza, Qt ripiega su un altro font, e con
+    la piattaforma offscreen di Windows quel ripiego non si rimpicciolisce in proporzione
+    (anteprima più stretta dell'export, sotto metà scala il testo non si disegna)."""
+    from ui import fonts
+    assert fonts.load_app_fonts()
+
+
 def _bright_box(img: QImage, threshold: int = 160):
     """Rettangolo dei pixel chiari (il testo bianco), None se non ce ne sono."""
     img = img.convertToFormat(QImage.Format_ARGB32)
