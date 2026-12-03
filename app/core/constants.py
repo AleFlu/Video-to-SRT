@@ -67,6 +67,10 @@ WARN_CPS: float = 17.0              # caratteri al secondo (soglia di attenzione
 
 # ── Lingua ────────────────────────────────────────────────────────────────────
 
+# Video in più lingue (codice ISO 639 "mul"): rilevato da engine, tradotto da core.translation
+MIXED_LANGUAGE = "mul"
+
+
 def normalize_language(language: Optional[str]) -> Optional[str]:
     """Normalizza il codice lingua: "auto", "" e None diventano None (rilevamento
     automatico); gli altri codici vengono ridotti a minuscolo senza spazi."""

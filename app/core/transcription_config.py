@@ -50,7 +50,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from core.constants import (
     MAX_CHARS_PER_LINE, MAX_CPS, MAX_SUBTITLE_DURATION, MIN_GAP_BETWEEN_SUBS,
-    MIN_SUBTITLE_DURATION, WARN_CPS, normalize_language,
+    MIN_SUBTITLE_DURATION, MIXED_LANGUAGE, WARN_CPS, normalize_language,
 )
 from core.subtitle_layout import LayoutRules
 
@@ -458,7 +458,8 @@ def project_summary(subtitle_format: str, speakers: str, source_lang: str = "",
     parts = ([format_name(subtitle_format), speakers_name(speakers)]
              if subtitle_format else [])
     if source_lang and target_lang:
-        parts.append(f"{source_lang} → {target_lang}")
+        source = "più lingue" if source_lang == MIXED_LANGUAGE else source_lang
+        parts.append(f"{source} → {target_lang}")
     return " · ".join(p for p in parts if p)
 
 

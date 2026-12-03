@@ -1001,6 +1001,71 @@ def test_chosen_language_is_announced_without_detecting(monkeypatch):
     assert params["language"] == "it" and langs == ["it"]
 
 
+def _windowed_model(langs_by_offset, captured):
+    """Modello finto che "sente" una lingua diversa a seconda del punto dell'audio."""
+    words = [_w(" Ciao", 0.0, 0.4), _w(" a", 0.45, 0.5), _w(" tutti.", 0.55, 1.0)]
+
+    class Model:
+        def detect_language(self, audio=None, **kw):
+            captured.append(("detect", audio.offset))
+            for start, result in reversed(langs_by_offset):
+                if audio.offset >= start:
+                    return result
+            return langs_by_offset[0][1]
+
+        def transcribe(self, audio, **kwargs):
+            captured.append(("transcribe", kwargs))
+            return iter([_seg(words)]), SimpleNamespace(duration=2.0, language="it",
+                                                        language_probability=0.9)
+    return Model()
+
+
+def _transcribe_windowed(monkeypatch, langs_by_offset, spans, seconds):
+    captured, langs = [], []
+    monkeypatch.setattr(engine, "_setup_environment", lambda: None)
+    monkeypatch.setattr(engine, "_get_or_load_model",
+                        lambda *a, **k: _windowed_model(langs_by_offset, captured))
+    monkeypatch.setattr(engine, "_decode_pcm", lambda path: _Pcm(seconds))
+    monkeypatch.setattr(engine, "_vad_speech_spans", lambda pcm, opts: spans)
+    engine.transcribe("x.wav", denoise=False, vad_filter=False, language=None,
+                      on_language=langs.append)
+    params = next(kw for kind, kw in captured if kind == "transcribe")
+    starts = [off for kind, off in captured if kind == "detect"]
+    return starts, params, langs
+
+
+def test_auto_listens_to_the_speech_not_to_the_music_before_it(monkeypatch):
+    # 40 s di sigla (Whisper ci "sente" inglese), poi un'ora di parlato italiano
+    starts, params, langs = _transcribe_windowed(
+        monkeypatch, [(0.0, ("en", 0.6, [])), (40.0, ("it", 0.97, []))],
+        spans=[(40.0, 3640.0)], seconds=3700.0)
+    assert starts and min(starts) >= 40.0
+    assert len(starts) == engine.DETECT_WINDOWS and max(starts) > 1000   # sparse nel video
+    assert params["language"] == "it" and langs == ["it"]
+    assert not params.get("multilingual")
+
+
+def test_auto_short_clip_listens_once(monkeypatch):
+    starts, params, _ = _transcribe_windowed(
+        monkeypatch, [(0.0, ("it", 0.97, []))], spans=[(1.0, 20.0)], seconds=25.0)
+    assert starts == [1.0] and params["language"] == "it"
+
+
+def test_auto_video_in_two_languages_recognises_each_window(monkeypatch):
+    # intervista: prima in inglese, poi in italiano, entrambe ben riconosciute
+    starts, params, langs = _transcribe_windowed(
+        monkeypatch, [(0.0, ("en", 0.95, [])), (600.0, ("it", 0.96, []))],
+        spans=[(5.0, 1200.0)], seconds=1200.0)
+    assert params["language"] is None and params["multilingual"] is True
+    assert langs == [engine.MIXED_LANGUAGE] == ["mul"]
+
+
+def test_auto_without_speech_found_falls_back_to_the_start(monkeypatch):
+    starts, params, _ = _transcribe_windowed(
+        monkeypatch, [(0.0, ("it", 0.97, []))], spans=[], seconds=100.0)
+    assert starts == [0.0] and params["language"] == "it"
+
+
 def test_release_model_empties_cache():
     engine._model_cache["model"] = object()
     engine._model_cache["model_key"] = ("tiny",)

@@ -48,6 +48,11 @@ def test_project_summary_is_empty_for_imported_subtitles():
     assert project_summary("", "") == ""          # SRT importato: non si sa
 
 
+def test_project_summary_names_a_video_in_several_languages():
+    assert project_summary("film", "off", "en", "it") == "Film · 1 voce · en → it"
+    assert project_summary("film", "off", "mul", "it") == "Film · 1 voce · più lingue → it"
+
+
 def test_v2srt_keeps_format_and_speakers(tmp_path):
     project = SubtitleProject(source_path="/tmp/v.mp4", subtitles=[Subtitle(0, 1, "Ciao")],
                               subtitle_format="reel", speakers_setting="auto")

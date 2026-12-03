@@ -1140,6 +1140,7 @@ def test_target_language_roundtrip_and_old_files():
 @pytest.mark.parametrize("lang, target, detected, expected", [
     ("en", "it", None, True), ("it", "it", None, False), ("auto", "it", "it", False),
     ("auto", "it", "en", True), ("auto", "it", None, False), ("en", "", None, False),
+    ("auto", "it", "mul", True),      # più lingue nel video: si traduce quello che non è it
 ])
 def test_needs_translation(lang, target, detected, expected):
     assert TranscriptionConfig(language=lang, target_language=target) \

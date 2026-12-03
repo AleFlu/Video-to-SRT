@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.constants import MAX_CHARS_PER_LINE  # noqa: F401 — riesportata per compatibilità
-from core.constants import normalize_language
+from core.constants import MIXED_LANGUAGE, normalize_language
 from core.subtitle_layout import (
     MAX_WORD_S, LayoutRules, find_uncovered_speech, is_stretched, layout,
     light_punctuation, words_from_segments,
@@ -1152,16 +1152,22 @@ def _transcribe_faster_whisper(
     model = _get_or_load_model(model_size, on_status=on_status)
     progress(0.15)
 
-    # Lingua "Automatica": la si rileva sui primi 30 s e, se è sicura, si decodifica come
-    # se l'avesse scelta l'utente (prompt iniziale della lingua compreso)
+    # Lingua "Automatica": la si rileva sul parlato e, se è sicura, si decodifica come se
+    # l'avesse scelta l'utente (prompt iniziale della lingua compreso). Più lingue sicure
+    # nel video: Whisper riconosce la lingua finestra per finestra
     audio_pcm = None
+    mixed = False
     if language is None:
         audio_pcm = _load_pcm(audio_path)
-        language = _detect_language(model, audio_pcm, status)
-    if on_language and language is not None:
-        on_language(language)
+        language = _detect_language(model, audio_pcm, status, config.vad.as_dict())
+        if language == MIXED_LANGUAGE:
+            mixed, language = True, None
+    if on_language and (language is not None or mixed):
+        on_language(MIXED_LANGUAGE if mixed else language)
 
     params = _decode_options(model, config, language, beam_size)
+    if mixed and _accepts_kwarg(model.transcribe, "multilingual"):
+        params["multilingual"] = True
     _check_cancel(cancel_event)
     status("Elaborazione audio in corso...")
 
@@ -1175,7 +1181,7 @@ def _transcribe_faster_whisper(
         _check_cancel(cancel_event)
         vad_label = " · VAD attivo" if vad_active else (" · VAD off" if vad_filter else "")
         status(f"Lingua: {info.language} ({info.language_probability:.0%}){vad_label}")
-        if on_language and language is None:      # rilevamento incerto: decide Whisper
+        if on_language and language is None and not mixed:   # incerto: decide Whisper
             on_language(info.language)
         raw_segments = _collect_segments(first_seg, segments_iter, info.duration or 0,
                                          cancel_event, status, progress, on_text)
@@ -1309,25 +1315,74 @@ def _collect_segments(first_seg, segments_iter, duration: float,
     return raw_segments
 
 
-# Rilevamento della lingua: secondi di audio ascoltati e probabilità minima per fidarsi
+# Rilevamento della lingua: secondi di audio di ogni ascolto, quanti ascolti distribuiti
+# sul parlato, probabilità minima per fidarsi e quella sopra cui due lingue diverse
+# vogliono dire un video in più lingue (MIXED_LANGUAGE)
 DETECT_SECONDS = 30
+DETECT_WINDOWS = 3
 DETECT_MIN_PROB = 0.5
+DETECT_MIXED_PROB = 0.8
 
 
-def _detect_language(model, audio_pcm, status: Callable) -> Optional[str]:
-    """La lingua dei primi ``DETECT_SECONDS`` di audio se Whisper ne è sicuro almeno al
-    ``DETECT_MIN_PROB``; None altrimenti (decide Whisper durante la decodifica)."""
+def _detection_starts(spans: Sequence[Tuple[float, float]]) -> List[float]:
+    """Dove ascoltare (secondi): l'inizio del parlato e punti distribuiti su tutto il
+    parlato, uno ogni ``DETECT_SECONDS`` al massimo (una clip breve si ascolta una volta).
+    Senza parlato trovato, l'inizio del file."""
+    total = sum(max(0.0, end - start) for start, end in spans)
+    if total <= 0:
+        return [0.0]
+    windows = min(DETECT_WINDOWS, max(1, int(total // DETECT_SECONDS)))
+    starts: List[float] = []
+    for k in range(windows):
+        target = total * k / windows        # secondi di parlato prima della finestra
+        for start, end in spans:
+            length = max(0.0, end - start)
+            if target <= length:
+                starts.append(start + target)
+                break
+            target -= length
+    return starts
+
+
+def _detect_language(model, audio_pcm, status: Callable,
+                     vad_options: Optional[Dict] = None) -> Optional[str]:
+    """La lingua del parlato (non della sigla o della musica che lo precede), ascoltata
+    in più punti del video: quella con la probabilità complessiva più alta, se in media
+    supera ``DETECT_MIN_PROB``; ``MIXED_LANGUAGE`` se due punti sono sicuri di lingue
+    diverse; None se incerta (decide Whisper durante la decodifica)."""
     if audio_pcm is None or not hasattr(model, "detect_language"):
         return None
     try:
-        lang, prob, _ = model.detect_language(audio=audio_pcm[:DETECT_SECONDS * _SAMPLE_RATE])
-    except Exception as e:  # noqa: BLE001 — il rilevamento è un aiuto, mai bloccante
-        logger.warning("Rilevamento della lingua non riuscito: %s", e)
+        spans = _vad_speech_spans(audio_pcm, vad_options or {})
+    except Exception as e:  # noqa: BLE001 — senza VAD si ascolta l'inizio del file
+        logger.warning("Parlato per il rilevamento della lingua non trovato: %s", e)
+        spans = []
+    results: List[Tuple[str, float]] = []
+    for start in _detection_starts(spans):
+        first = int(start * _SAMPLE_RATE)
+        window = audio_pcm[first:first + DETECT_SECONDS * _SAMPLE_RATE]
+        try:
+            lang, prob, _ = model.detect_language(audio=window)
+        except Exception as e:  # noqa: BLE001 — il rilevamento è un aiuto, mai bloccante
+            logger.warning("Rilevamento della lingua non riuscito: %s", e)
+            continue
+        logger.info("Lingua rilevata a %.0f s: %s (%.0f%%)", start, lang, prob * 100)
+        if lang:
+            results.append((lang, float(prob)))
+    if not results:
         return None
-    logger.info("Lingua rilevata: %s (%.0f%%)", lang, prob * 100)
-    if prob >= DETECT_MIN_PROB and lang:
-        status(f"Lingua rilevata: {lang} ({prob:.0%})")
-        return normalize_language(lang)
+    sure = sorted({lang for lang, prob in results if prob >= DETECT_MIXED_PROB})
+    if len(sure) > 1:
+        status(f"Lingue diverse nel video ({', '.join(sure)}): riconosciute frase per frase")
+        return MIXED_LANGUAGE
+    scores: Dict[str, float] = {}
+    for lang, prob in results:
+        scores[lang] = scores.get(lang, 0.0) + prob
+    best = max(scores, key=lambda lang: scores[lang])
+    prob = scores[best] / len(results)
+    if prob >= DETECT_MIN_PROB:
+        status(f"Lingua rilevata: {best} ({prob:.0%})")
+        return normalize_language(best)
     return None
 
 

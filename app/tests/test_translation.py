@@ -205,6 +205,18 @@ def test_on_lines_reports_whole_cues_after_each_block():
     assert seen == [(0, ["t1"]), (1, ["- t2\n- t1", "t2"])]
 
 
+def test_prompt_for_a_video_in_several_languages_keeps_lines_already_in_italian():
+    prompt = build_prompt(["Hello.", "Ciao."], [40, 40], "mul", "it")
+    assert "from the original languages to Italian" in prompt
+    assert "already in Italian, return it unchanged" in prompt
+    assert "unchanged" not in build_prompt(["Hello."], [40], "en", "it")
+
+
+def test_prompt_names_any_whisper_language_not_just_five():
+    assert "from Japanese to Italian" in build_prompt(["こんにちは"], [40], "ja", "it")
+    assert "from Russian to Italian" in build_prompt(["Привет"], [40], "ru", "it")
+
+
 def test_prompt_with_unknown_source_language_says_original_language():
     prompt = build_prompt(["Hola."], [40], "auto", "it")
     assert "from the original language to Italian" in prompt

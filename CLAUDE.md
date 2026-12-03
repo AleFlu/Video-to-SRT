@@ -212,6 +212,11 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   segnale `language`; quelli di traduzione `status/progress/text/finished/failed/cancelled`.
   `tools/traduzione_prova.py <clip> <modello.gguf> esito.json` misura qualità (chrF) e
   velocità su clip con riferimento.
+- **Lingua "Automatica"** (`engine._detect_language`): si ascolta il parlato trovato dal VAD,
+  non l'inizio del file (sigle e musica ingannavano Whisper), in fino a `DETECT_WINDOWS` punti
+  distribuiti sul video. Due punti sicuri di lingue diverse = video in più lingue
+  (`MIXED_LANGUAGE` "mul"): Whisper decodifica con `multilingual=True` e la traduzione
+  lascia com'è quello che è già in italiano.
 - **Benchmark prima/dopo**: `tools/benchmark.py <cartella clip> prima.json`, poi dopo la modifica
   `... dopo.json --confronta prima.json`: testo identico e tempi per clip (WER se c'è un
   riferimento in `<cartella>/riferimenti/`). Da usare per ogni modifica al motore. Con un

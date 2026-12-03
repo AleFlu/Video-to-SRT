@@ -23,6 +23,9 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from PySide6.QtCore import QLocale
+
+from core.constants import MIXED_LANGUAGE
 from core.subtitle_layout import dialogue_text, is_dialogue
 from core.transcription_config import ReadabilityLimits
 
@@ -65,11 +68,19 @@ class TranslationStats:
 
 
 def _name(code: str) -> str:
-    """Nome inglese della lingua; "auto" (lingua dell'originale non nota: SRT importato
-    tradotto con "Automatica") diventa "the original language"."""
+    """Nome inglese della lingua (qualunque lingua di Whisper che Qt conosce); "auto"
+    (lingua dell'originale non nota: SRT importato tradotto con "Automatica") diventa
+    "the original language", un video in più lingue "the original languages"."""
     if code == "auto":
         return "the original language"
-    return LANGUAGE_NAMES.get(code, code)
+    if code == MIXED_LANGUAGE:
+        return "the original languages"
+    if code in LANGUAGE_NAMES:
+        return LANGUAGE_NAMES[code]
+    language = QLocale(code).language()
+    if language == QLocale.Language.C:
+        return code
+    return QLocale.languageToString(language)
 
 
 def _flat(text: str) -> str:
@@ -98,6 +109,9 @@ def build_prompt(lines: Sequence[str], budgets: Sequence[int], source_lang: str,
         "professional subtitler when needed.",
     ]
     rules.extend(STYLE_RULES)
+    if source_lang in ("auto", MIXED_LANGUAGE):
+        rules.append(f"- If a subtitle is already in {_name(target_lang)}, return it "
+                     "unchanged.")
     if glossary:
         rules.append(f"- Keep these terms unchanged: {', '.join(glossary)}")
     rules.append("- Output only the numbered lines.")
