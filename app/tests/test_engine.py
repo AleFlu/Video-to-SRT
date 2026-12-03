@@ -450,6 +450,40 @@ def test_get_optimal_device_uses_ctranslate2(fake_backends):
     assert engine.get_optimal_device() == ("cuda", "float16")
 
 
+def _fake_ct2_package(tmp_path, monkeypatch, fake_backends, lib_name, lib_bytes):
+    """Finge un pacchetto ctranslate2 installato in ``tmp_path`` con una sola libreria."""
+    pkg = tmp_path / "ctranslate2"
+    pkg.mkdir()
+    (pkg / lib_name).write_bytes(b"\x00MZ..." + lib_bytes + b"...\x00")
+    monkeypatch.setattr(fake_backends.ct2, "__file__", str(pkg / "__init__.py"), raising=False)
+    engine._ct2_uses_rocm.cache_clear()
+    fake_backends.ct2.cuda_count = 1
+    return pkg
+
+
+def test_get_optimal_device_amd_rocm_uses_int8_float16(fake_backends, tmp_path, monkeypatch):
+    # build ROCm (Windows): ctranslate2.dll importa amdhip64_7.dll. Sulla 9070 XT float16
+    # saltava frasi intere (WER 4,7 % contro 2,4 % su 9 clip FLEURS): int8_float16
+    _fake_ct2_package(tmp_path, monkeypatch, fake_backends,
+                      "ctranslate2.dll", b"amdhip64_7.dll\x00hipblas.dll")
+    assert engine.get_optimal_device() == ("cuda", "int8_float16")
+
+
+def test_get_optimal_device_amd_rocm_linux_libs(fake_backends, tmp_path, monkeypatch):
+    # wheel Linux: le librerie stanno in ctranslate2.libs accanto al pacchetto
+    pkg = _fake_ct2_package(tmp_path, monkeypatch, fake_backends, "_ext.so", b"nothing")
+    libs = pkg.parent / "ctranslate2.libs"
+    libs.mkdir()
+    (libs / "libctranslate2-ab12.so.4").write_bytes(b"libamdhip64.so.7\x00")
+    assert engine.get_optimal_device() == ("cuda", "int8_float16")
+
+
+def test_get_optimal_device_nvidia_keeps_float16(fake_backends, tmp_path, monkeypatch):
+    _fake_ct2_package(tmp_path, monkeypatch, fake_backends,
+                      "ctranslate2.dll", b"cudart64_12.dll\x00cublas64_12.dll")
+    assert engine.get_optimal_device() == ("cuda", "float16")
+
+
 # ── Varie ─────────────────────────────────────────────────────────────────────
 
 def test_check_cancel():
