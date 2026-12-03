@@ -16,7 +16,7 @@ from core.translation_models import (
 def test_model_catalog_is_gemma4_e4b():
     assert MODEL["repo"] == "ggml-org/gemma-4-E4B-it-GGUF"
     assert MODEL["file"] == "gemma-4-E4B-it-Q4_0.gguf"
-    assert MODEL["bytes"] == 4_590_000_000
+    assert MODEL["bytes"] == 4_590_807_392                   # dimensione esatta del file
 
 
 def test_resolve_prefers_existing_custom_gguf(tmp_path, monkeypatch):
@@ -37,7 +37,7 @@ def test_resolve_falls_back_to_cache(tmp_path, monkeypatch):
 def test_cached_path_reads_hub_snapshot(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
     assert cached_path() is None
-    snap = tmp_path / "models--ggml-org--gemma-4-E4B-it-GGUF" / "snapshots" / "abc"
+    snap = tmp_path / "models--ggml-org--gemma-4-E4B-it-GGUF" / "snapshots" / MODEL["revision"]
     snap.mkdir(parents=True)
     (snap / "gemma-4-E4B-it-Q4_0.gguf").write_bytes(b"x")
     assert cached_path() == snap / "gemma-4-E4B-it-Q4_0.gguf"

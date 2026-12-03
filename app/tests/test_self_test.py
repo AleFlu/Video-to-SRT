@@ -87,3 +87,10 @@ def test_check_translation_reports_version(monkeypatch):
     monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(__version__="0.3.38"))
     assert self_test.check_translation() == "llama-cpp-python 0.3.38 caricato"
     assert any(fn is self_test.check_translation for _, fn, _ in self_test.CHECKS)
+
+
+def test_check_download_process_runs_a_real_child_process():
+    # i download girano in un processo a parte: nell'app compilata deve partire davvero
+    assert "processo" in self_test.check_download_process()
+    assert any(fn is self_test.check_download_process and required
+               for _, fn, required in self_test.CHECKS)

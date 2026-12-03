@@ -11,6 +11,7 @@ dentro le funzioni.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import logging
 import shutil
@@ -20,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Optional, Union
 
-from core.whisper_models import DownloadCancelled, hub_cache_dir
+from core.whisper_models import DownloadCancelled, hub_cache_dir, run_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,11 @@ MODEL: Dict[str, Union[str, int, float]] = {
     "key": "gemma-4-E4B-it-Q4_0",
     "repo": "ggml-org/gemma-4-E4B-it-GGUF",
     "file": "gemma-4-E4B-it-Q4_0.gguf",
-    "bytes": 4_590_000_000,
+    # Versione esatta del repository e impronta del file: se su Hugging Face il file
+    # cambia, l'app non scarica di nascosto un modello diverso da quello misurato
+    "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+    "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+    "bytes": 4_590_807_392,
     "license": "Apache 2.0",
     # s per sottotitolo su un M1 8 GB, codice delle fasi 1–5 (2 dicembre, a macchina
     # libera); poi conta la velocità misurata sul computer (SPEED_SETTINGS_KEY)
@@ -77,12 +82,10 @@ def _repo_dir() -> Path:
 
 
 def cached_path() -> Optional[Path]:
-    """Il file del modello nella cache di Hugging Face, se è già stato scaricato."""
-    for snap in sorted((_repo_dir() / "snapshots").glob("*")):
-        f = snap / str(MODEL["file"])
-        if f.is_file():
-            return f
-    return None
+    """Il file del modello nella cache di Hugging Face, se è già stato scaricato nella
+    versione fissata (``MODEL["revision"]``)."""
+    f = _repo_dir() / "snapshots" / str(MODEL["revision"]) / str(MODEL["file"])
+    return f if f.is_file() else None
 
 
 def resolve_model(custom_path: str = "") -> Optional[Path]:
@@ -129,10 +132,28 @@ def _downloaded_bytes(since: float) -> int:
     return total
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _fetch() -> None:
-    """Scarica il file nella cache (riprende un download interrotto)."""
+    """Scarica nella cache la versione fissata del file (riprende un download interrotto)
+    e ne controlla l'impronta: se non corrisponde il file si toglie, così il tentativo
+    successivo lo riscarica. Gira nel processo di download (``run_fetch``)."""
     from huggingface_hub import hf_hub_download
-    hf_hub_download(repo_id=str(MODEL["repo"]), filename=str(MODEL["file"]))
+    path = Path(hf_hub_download(repo_id=str(MODEL["repo"]), filename=str(MODEL["file"]),
+                                revision=str(MODEL["revision"])))
+    if _sha256(path) != MODEL["sha256"]:
+        for p in {path, path.resolve()}:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        raise RuntimeError("il file scaricato non corrisponde al modello atteso")
 
 
 def _gb(n: float) -> str:
@@ -146,44 +167,32 @@ def download(*, on_status: Optional[Callable[[str], None]] = None,
     """Scarica il modello riportando stato e avanzamento (0–1, mai all'indietro) e
     restituisce il percorso del file.
 
-    ``cancel_event`` interrompe l'attesa con DownloadCancelled: i file parziali restano
+    ``cancel_event`` ferma il download (``run_fetch``) con DownloadCancelled: i file parziali restano
     nella cache e il download successivo riparte da lì. Errori di rete → RuntimeError
     con un messaggio in italiano.
     """
     expected = int(MODEL["bytes"])
-    errors: list = []
     since = time.time() - 1
+    state = {"last": 0.0, "shown": ""}
 
-    def run():
-        try:
-            _fetch()
-        except BaseException as e:  # noqa: BLE001 — riportato al chiamante
-            errors.append(e)
-
-    worker = threading.Thread(target=run, name="download-traduzione", daemon=True)
-    worker.start()
-    last = 0.0
-    shown = ""
-    logger.info("Download del modello di traduzione (~%s GB)", _gb(expected))
-    while True:
-        worker.join(poll_s)
-        if cancel_event is not None and cancel_event.is_set():
-            raise DownloadCancelled(str(MODEL["key"]))
-        if not worker.is_alive():
-            break
+    def tick() -> None:
         got = _downloaded_bytes(since)
         frac = min(0.99, got / expected)
-        if frac > last:
-            last = frac
+        if frac > state["last"]:
+            state["last"] = frac
             if on_progress:
                 on_progress(frac)
-        text = (f"Download del modello di traduzione: {_gb(got)} di ~{_gb(expected)} GB")
-        if on_status and text != shown:
-            shown = text
+        text = f"Download del modello di traduzione: {_gb(got)} di ~{_gb(expected)} GB"
+        if on_status and text != state["shown"]:
+            state["shown"] = text
             on_status(text)
+
+    logger.info("Download del modello di traduzione (~%s GB)", _gb(expected))
+    error = run_fetch(_fetch, (), label=str(MODEL["key"]), cancel_event=cancel_event,
+                      poll_s=poll_s, on_tick=tick)
     path = cached_path()
-    if errors or path is None:
-        cause = errors[0] if errors else "file non trovato dopo il download"
+    if error or path is None:
+        cause = error or "file non trovato dopo il download"
         logger.warning("Download del modello di traduzione fallito: %s", cause)
         raise RuntimeError(
             f"Download del modello di traduzione non riuscito ({cause}). Controlla la "

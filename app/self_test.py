@@ -102,6 +102,21 @@ def check_translation() -> str:
     return f"llama-cpp-python {getattr(llama_cpp, '__version__', '?')} caricato"
 
 
+def check_download_process() -> str:
+    """Download dei modelli: girano in un processo a parte (``whisper_models.run_fetch``,
+    così "Annulla" li ferma). Nell'app compilata il processo figlio deve ripartire dallo
+    stesso eseguibile: lo si prova con una funzione che non fa niente."""
+    import os
+
+    from core.whisper_models import _in_process, run_fetch
+    if not _in_process(os.getpid):
+        raise RuntimeError("os.getpid non si può eseguire in un altro processo")
+    error = run_fetch(os.getpid, (), label="autotest", poll_s=0.05)
+    if error:
+        raise RuntimeError(f"processo di download non riuscito: {error}")
+    return "processo di download avviato e concluso"
+
+
 def check_qt() -> str:
     from PySide6.QtCore import QByteArray
     from PySide6.QtMultimedia import QMediaFormat
@@ -178,6 +193,7 @@ CHECKS: List[Tuple[str, Callable[[], Optional[str]], bool]] = [
     ("voci", check_speakers, True),
     # facoltativa: senza llama-cpp-python l'app trascrive e lo dice (Windows, Intel)
     ("traduzione", check_translation, False),
+    ("download", check_download_process, True),
     ("Qt", check_qt, True),
     ("esportazione", check_export_and_preprocess, True),
     ("ortografia", check_spelling, True),

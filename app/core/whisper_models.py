@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import logging
 import os
+import pickle
+import sys
 import threading
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +125,107 @@ def _downloaded_bytes(key: str) -> int:
 
 # ── Download ─────────────────────────────────────────────────────────────────
 
+def _child(fetch: Callable[..., None], args: Sequence[Any], conn) -> None:
+    """Corpo del processo di download: manda indietro None o il messaggio d'errore."""
+    try:
+        fetch(*args)
+    except BaseException as e:  # noqa: BLE001 — riportato al processo dell'app
+        conn.send(f"{type(e).__name__}: {e}" if not str(e) else str(e))
+    else:
+        conn.send(None)
+    finally:
+        conn.close()
+
+
+def _in_process(fetch: Callable[..., None]) -> bool:
+    """True se ``fetch`` si può eseguire in un altro processo: una funzione a livello di
+    modulo che il figlio ritrova importando quel modulo (non una sostituita a runtime)."""
+    module = sys.modules.get(getattr(fetch, "__module__", ""), None)
+    if module is None or getattr(module, getattr(fetch, "__qualname__", ""), None) is not fetch:
+        return False
+    try:
+        pickle.dumps(fetch)
+    except Exception:  # noqa: BLE001 — lambda, funzioni annidate
+        return False
+    return True
+
+
+def run_fetch(fetch: Callable[..., None], args: Sequence[Any] = (), *, label: str,
+              cancel_event: Optional[threading.Event] = None, poll_s: float = 0.5,
+              on_tick: Optional[Callable[[], None]] = None) -> Optional[str]:
+    """Esegue ``fetch(*args)`` in un processo a parte e aspetta, chiamando ``on_tick``
+    ogni ``poll_s`` secondi (avanzamento). Restituisce None se è andato bene, altrimenti
+    il messaggio d'errore.
+
+    In un processo perché "Annulla" lo deve fermare davvero: un thread non si può
+    interrompere e il download continuava in sottofondo (e un secondo tentativo ne
+    faceva partire un altro). Annullato: il processo viene terminato e si solleva
+    DownloadCancelled; i file parziali restano e il download successivo riparte da lì.
+    Una funzione che non si può passare a un altro processo (sostituita nei test) gira
+    in un thread.
+    """
+    if not _in_process(fetch):
+        return _run_in_thread(fetch, args, label, cancel_event, poll_s, on_tick)
+    import multiprocessing
+    ctx = multiprocessing.get_context("spawn")
+    receiver, sender = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_child, args=(fetch, tuple(args), sender),
+                       name=f"download-{label}", daemon=True)
+    proc.start()
+    sender.close()
+    try:
+        while True:
+            proc.join(poll_s)
+            if cancel_event is not None and cancel_event.is_set():
+                raise DownloadCancelled(label)
+            if not proc.is_alive():
+                break
+            if on_tick:
+                on_tick()
+        message: Optional[str] = None
+        got = False
+        if receiver.poll(1):
+            try:
+                message, got = receiver.recv(), True
+            except EOFError:
+                pass
+        if not got:
+            message = f"il processo di download si è fermato (codice {proc.exitcode})"
+        return message
+    finally:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(5)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(5)
+        receiver.close()
+
+
+def _run_in_thread(fetch: Callable[..., None], args: Sequence[Any], label: str,
+                   cancel_event: Optional[threading.Event], poll_s: float,
+                   on_tick: Optional[Callable[[], None]]) -> Optional[str]:
+    errors: list = []
+
+    def run():
+        try:
+            fetch(*args)
+        except BaseException as e:  # noqa: BLE001 — riportato al chiamante
+            errors.append(e)
+
+    worker = threading.Thread(target=run, name=f"download-{label}", daemon=True)
+    worker.start()
+    while True:
+        worker.join(poll_s)
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelled(label)
+        if not worker.is_alive():
+            break
+        if on_tick:
+            on_tick()
+    return str(errors[0]) if errors else None
+
+
 def _fetch(key: str) -> None:
     """Scarica il modello nella cache (riprende un download interrotto)."""
     from faster_whisper.utils import download_model
@@ -138,46 +241,35 @@ def download(key: str, *, on_status: Optional[Callable[[str], None]] = None,
              cancel_event: Optional[threading.Event] = None, poll_s: float = 0.5) -> None:
     """Scarica ``key`` riportando stato e avanzamento (0–1, mai all'indietro).
 
-    ``cancel_event`` interrompe l'attesa con DownloadCancelled: i file parziali restano
-    nella cache e il download successivo riparte da lì. Errori di rete → RuntimeError
-    con un messaggio in italiano.
+    ``cancel_event`` ferma il download (``run_fetch``) con DownloadCancelled: i file
+    parziali restano nella cache e il download successivo riparte da lì. Errori di rete
+    → RuntimeError con un messaggio in italiano.
     """
     expected = max(1, int(MODELS[key]["download_gb"] * 1e9))
-    errors: list = []
+    state = {"last": 0.0, "shown": ""}
 
-    def run():
-        try:
-            _fetch(key)
-        except BaseException as e:  # noqa: BLE001 — riportato al chiamante
-            errors.append(e)
-
-    worker = threading.Thread(target=run, name=f"download-{key}", daemon=True)
-    worker.start()
-    last = 0.0
-    shown = ""
-    logger.info("Download del modello %s (~%s GB)", key, _gb(expected))
-    while True:
-        worker.join(poll_s)
-        if cancel_event is not None and cancel_event.is_set():
-            raise DownloadCancelled(key)
-        if not worker.is_alive():
-            break
+    def tick() -> None:
         got = _downloaded_bytes(key)
         frac = min(0.99, got / expected)
-        if frac > last:
-            last = frac
+        if frac > state["last"]:
+            state["last"] = frac
             if on_progress:
                 on_progress(frac)
         text = f"Download del modello {key}: {_gb(got)} di ~{_gb(expected)} GB"
-        if on_status and text != shown:      # una riga ogni 0,1 GB, non a ogni controllo
-            shown = text
+        if on_status and text != state["shown"]:   # una riga ogni 0,1 GB
+            state["shown"] = text
             on_status(text)
-    if errors:
-        logger.warning("Download del modello %s fallito: %s", key, errors[0])
+
+    logger.info("Download del modello %s (~%s GB)", key, _gb(expected))
+    error = run_fetch(_fetch, (key,), label=key, cancel_event=cancel_event, poll_s=poll_s,
+                      on_tick=tick)
+    if error:
+        logger.warning("Download del modello %s fallito: %s", key, error)
         raise RuntimeError(
-            f"Download del modello {key} non riuscito ({errors[0]}). Controlla la "
-            "connessione e riprova: il download riparte da dove si è fermato.") from errors[0]
+            f"Download del modello {key} non riuscito ({error}). Controlla la "
+            "connessione e riprova: il download riparte da dove si è fermato.")
     if on_progress:
         on_progress(1.0)
     if on_status:
         on_status(f"Modello {key} scaricato")
+

@@ -235,6 +235,12 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   `--collect-all llama_cpp` solo se il pacchetto c'è (traduzione, `self_test.check_translation`).
   In app "frozen" `engine.py` cerca `ffmpeg` e `whisper_model` (solo con `--with-model`) in
   `sys._MEIPASS`.
+- **Download dei modelli** (`whisper_models.run_fetch`): in un processo a parte (spawn), così
+  "Annulla" lo termina davvero; i file parziali restano e il download riparte da lì. Una
+  funzione sostituita a runtime (test) gira in un thread. Nell'app compilata lo prova
+  l'autotest (`check_download_process`). Il modello di traduzione ha versione fissata e
+  impronta SHA-256 (`MODEL["revision"]`, `MODEL["sha256"]`): se non corrisponde il file
+  si toglie.
 - **Modelli Whisper**: mai scaricati allo splash. La Home segna il consigliato
   (`engine.recommended_model`, da RAM/GPU) e quelli da scaricare; il download parte con la
   trascrizione dopo la conferma (`ProjectWidget._confirm_model_download`). Nei test la cache di
