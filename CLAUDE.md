@@ -242,6 +242,10 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   sovrapposti da ffmpeg (`overlay` + concat demuxer), perché l'ffmpeg di Homebrew non ha libass né
   freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente,
   poi libx264 `veryfast`, `h264_mf`, `mpeg4`: se uno fallisce si prova il successivo.
+  Un video HDR (HLG dell'iPhone, PQ) resta HDR: prima HEVC a 10 bit (`hevc_videotoolbox`,
+  `libx265`) e sottotitoli abbassati al bianco di riferimento; i colori dichiarati della
+  sorgente si copiano sempre (senza, l'HDR esce slavato). Bitrate ×1,5 da HEVC/VP9/AV1 a
+  H.264, tetto 80 Mbps. Audio copiato se è tutto AAC, tutte le tracce.
   Il disegno è `core.subtitle_render`, lo stesso dell'anteprima dell'editor: l'anteprima lo
   porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
   aggiunge lì e vale per entrambi. Stili pronti in `CAPTION_STYLES` (classico, grande, contorno,

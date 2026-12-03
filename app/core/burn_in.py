@@ -52,12 +52,44 @@ class VideoInfo:
     duration: float      # secondi
     has_audio: bool
     bitrate_kbps: int = 0   # bitrate complessivo dichiarato dal file (0 = sconosciuto)
+    video_codec: str = ""   # es. "h264", "hevc"
+    audio_codecs: Tuple[str, ...] = ()   # una voce per traccia audio
+    # Colori dichiarati dal file ("" = non dichiarato): matrice, primari, trasferimento
+    color_space: str = ""
+    color_primaries: str = ""
+    color_trc: str = ""
 
+    @property
+    def hdr(self) -> bool:
+        """True per i video HDR (HLG dell'iPhone, PQ/HDR10)."""
+        return self.color_trc in _HDR_TRC
+
+
+# Trasferimenti HDR e bianco di riferimento di ognuno (frazione del valore massimo):
+# un sottotitolo bianco "pieno" in HDR sarebbe al picco di luminosità e abbaglierebbe
+_HDR_TRC = {"arib-std-b67": 0.75, "smpte2084": 0.58}
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
-_VIDEO_RE = re.compile(r"Stream #\S+.*?: Video: .*?(\d{2,5})x(\d{2,5})")
+_VIDEO_RE = re.compile(r"Stream #\S+.*?: Video: (\w+).*?(\d{2,5})x(\d{2,5})")
+_PIX_FMT_RE = re.compile(r", (\w+)(?:\(([^)]*)\))?, \d{2,5}x\d{2,5}")
+_AUDIO_RE = re.compile(r"Stream #\S+.*?: Audio: (\w+)")
 _ROTATION_RE = re.compile(r"rotation of (-?\d+(?:\.\d+)?) degrees")
 _BITRATE_RE = re.compile(r"Duration:.*?bitrate:\s*(\d+)\s*kb/s")
+# Valori che ffmpeg scrive da soli quando matrice, primari e trasferimento coincidono
+_COLOR_NAMES = {"bt709", "bt2020nc", "bt2020", "smpte170m", "bt470bg", "smpte240m"}
+
+
+def _colors(details: str) -> Tuple[str, str, str]:
+    """(matrice, primari, trasferimento) dalle parentesi dopo il formato dei pixel:
+    "tv, bt2020nc/bt2020/arib-std-b67" oppure "tv, bt709" quando sono uguali (allora il
+    trasferimento non si deduce: per un nome di matrice non è un trasferimento valido)."""
+    for item in (x.strip() for x in details.split(",")):
+        parts = item.split("/")
+        if len(parts) == 3:
+            return parts[0], parts[1], "" if parts[2] == "unknown" else parts[2]
+        if item in _COLOR_NAMES:
+            return item, item, ""
+    return "", "", ""
 
 
 def parse_probe(stderr: str) -> Optional[VideoInfo]:
@@ -65,7 +97,7 @@ def parse_probe(stderr: str) -> Optional[VideoInfo]:
     video = _VIDEO_RE.search(stderr)
     if not video:
         return None
-    width, height = int(video.group(1)), int(video.group(2))
+    width, height = int(video.group(2)), int(video.group(3))
     rotation = _ROTATION_RE.search(stderr[video.start():])
     if rotation and round(abs(float(rotation.group(1)))) % 180 == 90:
         width, height = height, width          # video del telefono girato di 90°
@@ -73,9 +105,13 @@ def parse_probe(stderr: str) -> Optional[VideoInfo]:
     m = _DURATION_RE.search(stderr)
     if m:
         duration = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
-    has_audio = re.search(r"Stream #\S+.*?: Audio:", stderr) is not None
+    audio = tuple(_AUDIO_RE.findall(stderr))
     rate = _BITRATE_RE.search(stderr)
-    return VideoInfo(width, height, duration, has_audio, int(rate.group(1)) if rate else 0)
+    line_end = stderr.find("\n", video.start())
+    pix = _PIX_FMT_RE.search(stderr[video.start():line_end if line_end >= 0 else None])
+    space, primaries, trc = _colors(pix.group(2) or "") if pix else ("", "", "")
+    return VideoInfo(width, height, duration, bool(audio), int(rate.group(1)) if rate else 0,
+                     video.group(1), audio, space, primaries, trc)
 
 
 def ffmpeg_path() -> Optional[str]:
@@ -191,15 +227,30 @@ def write_overlay_sequence(cues: Sequence[Cue], info: VideoInfo, folder: Path,
 # ── Comando ffmpeg ───────────────────────────────────────────────────────────
 
 _HW_MIN_KBPS = 4000
-_HW_MAX_KBPS = 20000
+_HW_MAX_KBPS = 80000
+# L'H.264 ha bisogno di circa una volta e mezza il bitrate di HEVC, VP9 e AV1 per la
+# stessa qualità
+_H264_FROM_EFFICIENT = 1.5
+_EFFICIENT_CODECS = {"hevc", "vp9", "av1"}
+
+
+def _kbps(info: VideoInfo, codec: str) -> int:
+    """Bitrate per l'encoder ``codec`` ("h264" o "hevc"): quello della sorgente, di più
+    se si passa a un codec meno efficiente, entro limiti ragionevoli."""
+    kbps = info.bitrate_kbps or 10000
+    if codec == "h264" and info.video_codec in _EFFICIENT_CODECS:
+        kbps = int(kbps * _H264_FROM_EFFICIENT)
+    return min(_HW_MAX_KBPS, max(_HW_MIN_KBPS, kbps))
 
 
 def video_encoders(ffmpeg: str, info: VideoInfo) -> List[List[str]]:
-    """Encoder H.264 da provare in ordine, tra quelli dell'ffmpeg disponibile.
+    """Encoder da provare in ordine, tra quelli dell'ffmpeg disponibile.
 
-    Prima quello hardware del Mac (VideoToolbox: ~6 volte più veloce; bitrate pari a quello
-    della sorgente, così il file non pesa più dell'originale), poi libx264, poi quello di
-    Windows; mpeg4 come ultima risorsa. Se uno fallisce si passa al successivo.
+    Un video HDR (iPhone) resta HDR: HEVC a 10 bit, prima quello hardware del Mac poi
+    libx265. Poi, e per tutti gli altri video, H.264: prima quello hardware del Mac
+    (VideoToolbox: ~6 volte più veloce; bitrate pari a quello della sorgente, così il file
+    non pesa più dell'originale), poi libx264, poi quello di Windows; mpeg4 come ultima
+    risorsa. Se uno fallisce si passa al successivo.
     """
     try:
         out = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-encoders"],
@@ -208,30 +259,58 @@ def video_encoders(ffmpeg: str, info: VideoInfo) -> List[List[str]]:
     except (OSError, subprocess.SubprocessError):
         out = ""
     names = set(re.findall(r"^\s*V\S*\s+(\S+)", out, re.MULTILINE))
-    kbps = min(_HW_MAX_KBPS, max(_HW_MIN_KBPS, info.bitrate_kbps or 10000))
     candidates: List[List[str]] = []
+    if info.hdr:
+        hevc = f"{_kbps(info, 'hevc')}k"
+        if "hevc_videotoolbox" in names:
+            candidates.append(["-c:v", "hevc_videotoolbox", "-profile:v", "main10",
+                               "-b:v", hevc, "-pix_fmt", "p010le", "-tag:v", "hvc1"])
+        if "libx265" in names:
+            # libx265 scrive i colori nel flusso solo se glieli si passa così
+            x265 = (f"log-level=error:colorprim={info.color_primaries or 'bt2020'}"
+                    f":transfer={info.color_trc}"
+                    f":colormatrix={info.color_space or 'bt2020nc'}")
+            candidates.append(["-c:v", "libx265", "-preset", "fast", "-crf", "20",
+                               "-x265-params", x265, "-pix_fmt", "yuv420p10le",
+                               "-tag:v", "hvc1"])
+    h264 = f"{_kbps(info, 'h264')}k"
     if "h264_videotoolbox" in names:
-        candidates.append(["-c:v", "h264_videotoolbox", "-b:v", f"{kbps}k"])
+        candidates.append(["-c:v", "h264_videotoolbox", "-b:v", h264, "-pix_fmt", "yuv420p"])
     if "libx264" in names:
-        candidates.append(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"])
+        candidates.append(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                           "-pix_fmt", "yuv420p"])
     if "h264_mf" in names:
-        candidates.append(["-c:v", "h264_mf", "-b:v", f"{kbps}k"])
-    candidates.append(["-c:v", "mpeg4", "-q:v", "2"])
+        candidates.append(["-c:v", "h264_mf", "-b:v", h264, "-pix_fmt", "yuv420p"])
+    candidates.append(["-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p"])
     return candidates
 
 
 def build_command(ffmpeg: str, source: str, listing: Path, output: str, info: VideoInfo,
                   encoder_args: Sequence[str]) -> List[str]:
+    """Il comando ffmpeg: sottotitoli sovrapposti, colori dichiarati della sorgente
+    (senza, un video HDR esce slavato), audio copiato se è già AAC, tutte le tracce."""
+    sub = "[1:v]format=rgba"
+    white = _HDR_TRC.get(info.color_trc)
+    if white is not None:
+        sub += f",colorchannelmixer=rr={white}:gg={white}:bb={white}"
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y",
            "-i", source,
            "-f", "concat", "-safe", "0", "-i", str(listing),
            "-filter_complex",
-           "[1:v]format=rgba[sub];"
-           "[0:v][sub]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]",
+           f"{sub}[sub];[0:v][sub]overlay=0:0:eof_action=pass:format=auto[v]",
            "-map", "[v]"]
     if info.has_audio:
-        cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-map", "0:a"]
+        if info.audio_codecs and all(c == "aac" for c in info.audio_codecs):
+            cmd += ["-c:a", "copy"]
+        else:
+            cmd += ["-c:a", "aac", "-b:a", "192k"]
     cmd += list(encoder_args)
+    for flag, value in (("-colorspace", info.color_space),
+                        ("-color_primaries", info.color_primaries),
+                        ("-color_trc", info.color_trc)):
+        if value:
+            cmd += [flag, value]
     cmd += ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", output]
     return cmd
 
