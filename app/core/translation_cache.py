@@ -3,8 +3,9 @@ translation_cache.py — Le traduzioni già fatte, su disco, per riprendere dopo
 un annullamento senza ritradurre.
 
 Un file JSON per coppia modello e lingua d'arrivo, ``<cartella>/<modello>__<lingua>.json``,
-``{chiave: [traduzione, quando]}``. La chiave è lo SHA-1 del testo originale su una riga
-più il limite di caratteri: con un limite diverso la traduzione cambia. La cartella la
+``{chiave: [traduzione, quando]}``. La chiave è lo SHA-1 del testo originale su una riga,
+del limite di caratteri e del contesto (lingua d'origine, glossario, versione del prompt):
+se uno di questi cambia la traduzione cambia. La cartella la
 sceglie chi chiama (``platform_support.app_cache_dir() / "translations"``).
 """
 
@@ -23,9 +24,9 @@ logger = logging.getLogger(__name__)
 DAY_S = 86400
 
 
-def _key(source: str, budget: int) -> str:
+def _key(source: str, budget: int, context: str = "") -> str:
     flat = " ".join(source.split())
-    return hashlib.sha1(f"{flat}\0{budget}".encode("utf-8")).hexdigest()
+    return hashlib.sha1(f"{flat}\0{budget}\0{context}".encode("utf-8")).hexdigest()
 
 
 class TranslationCache:
@@ -58,17 +59,17 @@ class TranslationCache:
         except OSError as e:
             logger.warning("Non riesco a scrivere la cache delle traduzioni: %s", e)
 
-    def get(self, source: str, budget: int) -> Optional[str]:
-        """La traduzione salvata di ``source`` con quel limite, se c'è."""
-        entry = self._data.get(_key(source, budget))
+    def get(self, source: str, budget: int, context: str = "") -> Optional[str]:
+        """La traduzione salvata di ``source`` con quel limite e contesto, se c'è."""
+        entry = self._data.get(_key(source, budget, context))
         return entry[0] if entry else None
 
-    def put_many(self, items: Iterable[Tuple[str, int, str]]) -> None:
+    def put_many(self, items: Iterable[Tuple[str, int, str]], context: str = "") -> None:
         """Salva ``(originale, limite, traduzione)`` e riscrive il file una volta."""
         now = time.time()
         added = False
         for source, budget, text in items:
-            self._data[_key(source, budget)] = [text, now]
+            self._data[_key(source, budget, context)] = [text, now]
             added = True
         if added:
             self._save()

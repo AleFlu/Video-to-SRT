@@ -33,6 +33,10 @@ LANGUAGE_NAMES: Dict[str, str] = {
     "en": "English", "it": "Italian", "es": "Spanish", "fr": "French", "de": "German",
 }
 
+# Versione delle istruzioni: cambiandole, le traduzioni in cache fatte con quelle vecchie
+# non si riusano (core.translate_project.cache_context)
+PROMPT_VERSION = 2
+
 # Righe già tradotte passate come contesto a ogni blocco
 CONTEXT_LINES = 10
 

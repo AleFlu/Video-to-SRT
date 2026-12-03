@@ -13,6 +13,7 @@ un crash o un annullamento si riprende da dove si era arrivati.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from dataclasses import replace
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -20,7 +21,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 from core.subtitle_layout import light_punctuation
 from core.subtitle_model import Subtitle, translated
 from core.transcription_config import FORMAT_PRESETS, SOCIAL_FORMATS, ReadabilityLimits
-from core.translation import char_budget, translate_cues
+from core.translation import PROMPT_VERSION, char_budget, translate_cues
 from core.translation_cache import TranslationCache
 from core.translation_reflow import group_sentences, reflow
 from core.translator import Translator
@@ -30,6 +31,30 @@ logger = logging.getLogger(__name__)
 
 class TranslationCancelled(Exception):
     """L'utente ha annullato la traduzione (le parti fatte restano in cache)."""
+
+
+# Il modello che rifiuta invece di tradurre ("I can't translate this content"): l'inizio
+# di una scusa o di un rifiuto e, nella stessa riga, di cosa parla (tradurre, contenuto,
+# richiesta, aiuto). Solo l'inizio non basta: "Mi dispiace." e "Non posso aiutarti." sono
+# battute normali
+_REFUSAL = re.compile(
+    r"^\W*(?:i'?m sorry|sorry|i (?:can(?:no|')?t|cannot|am unable to|won'?t)|as an ai|"
+    r"mi dispiace|purtroppo|non posso|non sono in grado)\b.*?"
+    r"\b(?:translat\w*|tradu\w*|content\w*|contenut\w*|request|richiest\w*|"
+    r"assist\w*|help with|provide|fornire|language model|modello linguistico)\b",
+    re.IGNORECASE)
+
+
+def is_unusable(line: str) -> bool:
+    """True se la riga tradotta non è una traduzione: vuota o un rifiuto del modello."""
+    return not line.strip() or _REFUSAL.search(line) is not None
+
+
+def cache_context(source_lang: str, glossary: Sequence[str]) -> str:
+    """Quello che, oltre al testo e al limite, cambia la traduzione: la cache la usa nella
+    chiave, così un glossario nuovo o un'altra lingua d'origine non ripescano righe vecchie."""
+    terms = ",".join(sorted(t.strip().lower() for t in glossary if t.strip()))
+    return f"v{PROMPT_VERSION}|{source_lang}|{terms}"
 
 
 def _source(sub: Subtitle) -> str:
@@ -71,13 +96,14 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
     units = _units(subs, fmt, limits)
     total = len(units)
     results: List[Optional[str]] = [None] * total
+    context = cache_context(source_lang, glossary)
     todo: List[int] = []
     for k, (_, _, text, budget) in enumerate(units):
         if not text.strip():
             results[k] = ""
             continue
-        hit = cache.get(text, budget) if cache is not None else None
-        if hit is not None:
+        hit = cache.get(text, budget, context) if cache is not None else None
+        if hit is not None and not is_unusable(hit):
             results[k] = hit
         else:
             todo.append(k)
@@ -89,27 +115,49 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
         if cancel_event is not None and cancel_event.is_set():
             raise TranslationCancelled()
 
-    def on_lines(first: int, lines: List[str]) -> None:
+    def translate(indices: List[int], count: bool) -> None:
+        """Traduce le unità ``indices``; le righe vuote o rifiutate restano None e non
+        vanno in cache. ``count``: fanno avanzare la percentuale (solo il primo giro)."""
         nonlocal done
-        for pos, line in enumerate(lines, first):
-            results[todo[pos]] = line
-            if on_text:
-                on_text(line)
-        if cache is not None:
-            cache.put_many((units[todo[pos]][2], units[todo[pos]][3], line)
-                           for pos, line in enumerate(lines, first))
-        done += len(lines)
-        if on_progress:
-            on_progress(done, total)
-        check_cancel()
+
+        def on_lines(first: int, lines: List[str]) -> None:
+            nonlocal done
+            good = []
+            for pos, line in enumerate(lines, first):
+                k = indices[pos]
+                if is_unusable(line):
+                    continue
+                results[k] = line
+                good.append((units[k][2], units[k][3], line))
+                if on_text:
+                    on_text(line)
+            if cache is not None and good:
+                cache.put_many(good, context)
+            if count:
+                done += len(lines)
+                if on_progress:
+                    on_progress(done, total)
+            check_cancel()
+
+        _, stats = translate_cues([units[k][2] for k in indices],
+                                  [units[k][3] for k in indices], translator.complete,
+                                  source_lang=source_lang, target_lang=target_lang,
+                                  glossary=glossary, on_lines=on_lines)
+        logger.info("Traduzione: %d unità, %s", len(indices), stats)
 
     check_cancel()
     if todo:
-        _, stats = translate_cues([units[k][2] for k in todo], [units[k][3] for k in todo],
-                                  translator.complete, source_lang=source_lang,
-                                  target_lang=target_lang, glossary=glossary,
-                                  on_lines=on_lines)
-        logger.info("Traduzione: %d unità, %s", len(todo), stats)
+        translate(todo, True)
+        # Le righe vuote o rifiutate si chiedono una seconda volta, da sole; se non vanno
+        # ancora resta l'originale: meglio una riga da tradurre a mano di una vuota
+        again = [k for k in todo if results[k] is None]
+        if again:
+            translate(again, False)
+        missing = [k for k in again if results[k] is None]
+        if missing:
+            logger.warning("Traduzione: %d righe lasciate nella lingua originale", len(missing))
+        for k in missing:
+            results[k] = units[k][2]
 
     out: List[Subtitle] = []
     rules = limits.layout_rules()

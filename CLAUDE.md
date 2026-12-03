@@ -205,7 +205,10 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   progetto trascritto, mai vuoto. Prompt "via di mezzo" e blocchi da 25
   (`core.translation`); film sottotitolo per sottotitolo, reel e Dinamico frase intera
   ridivisa nell'intervallo della frase (`core.translation_reflow`) con punteggiatura
-  leggera. Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni). Editor:
+  leggera. Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni), con
+  chiave che comprende lingua d'origine, glossario e `PROMPT_VERSION` (`cache_context`).
+  Righe vuote o rifiuti del modello (`is_unusable`) non vanno in cache: si richiedono una
+  volta, poi resta l'originale. Un `.gguf` che non è Gemma 4 usa il suo modello di chat. Editor:
   "Mostra originale" (colonna `COL_SOURCE`, `editor/show_source`) e "Traduci in italiano…"
   (menu Modifica, un solo annullamento: `ReplaceSubtitlesCommand`). Senza llama-cpp-python
   l'app trascrive e lo dice. I worker finti nei test di trascrizione devono avere anche il

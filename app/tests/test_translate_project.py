@@ -41,7 +41,7 @@ def test_film_keeps_every_cue_and_its_times():
 def test_resume_asks_only_missing_units(tmp_path):
     cache = TranslationCache(tmp_path, "m", "it")
     subs = [Subtitle(0, 1, "Hi."), Subtitle(1.5, 3, "Bye.")]
-    cache.put_many([("Hi.", char_budget(1.0, ReadabilityLimits()), "Ciao.")])
+    cache.put_many([("Hi.", char_budget(1.0, ReadabilityLimits()), "Ciao.")], _context("en"))
     prompts = []
     fake = FakeTranslator(lambda p: (prompts.append(p), echo(p))[1])
     out = _run(subs, cache=cache, translator=fake)
@@ -53,7 +53,7 @@ def test_translated_blocks_go_to_cache_right_away(tmp_path):
     cache = TranslationCache(tmp_path, "m", "it")
     _run([Subtitle(0, 1, "Hi.")], cache=cache)
     again = TranslationCache(tmp_path, "m", "it")
-    assert again.get("Hi.", char_budget(1.0, ReadabilityLimits())) == "it:Hi."
+    assert again.get("Hi.", char_budget(1.0, ReadabilityLimits()), _context("en")) == "it:Hi."
 
 
 def test_retranslating_starts_from_source_text():
@@ -111,4 +111,80 @@ def test_cancel_after_first_block_stops_and_keeps_cache(tmp_path):
         _run(subs, cache=cache, translator=FakeTranslator(reply), cancel_event=ev)
     assert len(calls) == 1
     assert TranslationCache(tmp_path, "m", "it").get(
-        "Line 0.", char_budget(1.0, ReadabilityLimits())) == "it:Line 0."
+        "Line 0.", char_budget(1.0, ReadabilityLimits()), _context("en")) == "it:Line 0."
+
+
+# ── Righe che non sono una traduzione: vuote o un rifiuto del modello ────────
+
+def _replying(*replies):
+    """Traduttore finto che dà le risposte in ordine (l'ultima si ripete)."""
+    calls = []
+
+    def reply(prompt):
+        calls.append(prompt)
+        return replies[min(len(calls), len(replies)) - 1]
+    return FakeTranslator(reply), calls
+
+
+def test_empty_line_is_asked_again(tmp_path):
+    cache = TranslationCache(tmp_path, "m", "it")
+    fake, calls = _replying("1. ", "1. Ciao.")
+    out = _run([Subtitle(0, 1, "Hi.")], cache=cache, translator=fake)
+    assert out[0].text == "Ciao." and len(calls) == 2
+    assert cache.get("Hi.", char_budget(1.0, ReadabilityLimits()),
+                     _context("en")) == "Ciao."
+
+
+def test_line_never_translated_keeps_the_original_and_is_not_cached(tmp_path):
+    cache = TranslationCache(tmp_path, "m", "it")
+    fake, _ = _replying("1. I'm sorry, but I can't translate this content.")
+    out = _run([Subtitle(0, 1, "Hi."), Subtitle(2, 3, "")], cache=cache, translator=fake)
+    # meglio la riga originale da sistemare a mano che un sottotitolo vuoto o un rifiuto
+    assert out[0].text == "Hi." and out[0].source_text == "Hi."
+    assert cache.get("Hi.", char_budget(1.0, ReadabilityLimits()), _context("en")) is None
+    # e la volta dopo si riprova
+    fake2, calls2 = _replying("1. Ciao.")
+    assert _run([Subtitle(0, 1, "Hi.")], cache=cache, translator=fake2)[0].text == "Ciao."
+    assert calls2
+
+
+@pytest.mark.parametrize("line", [
+    "Mi dispiace.", "Non posso aiutarti.", "Scusa, non posso.", "I can't.",
+])
+def test_ordinary_lines_that_sound_like_a_refusal_are_kept(line):
+    fake, calls = _replying(f"1. {line}")
+    assert _run([Subtitle(0, 1, "x")], translator=fake)[0].text == line
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "I'm sorry, but I can't translate this content.",
+    "I cannot help with that request.",
+    "Mi dispiace, ma non posso tradurre questo contenuto.",
+    "As an AI language model, I cannot provide that.",
+])
+def test_refusals_are_recognised(line):
+    from core.translate_project import is_unusable
+    assert is_unusable(line) and is_unusable("   ")
+    assert not is_unusable("Ciao.")
+
+
+# ── Cache: vale solo per la stessa lingua d'origine e lo stesso glossario ────
+
+def _context(source_lang, glossary=()):
+    from core.translate_project import cache_context
+    return cache_context(source_lang, glossary)
+
+
+def test_cache_is_not_reused_with_another_glossary_or_source_language(tmp_path):
+    cache = TranslationCache(tmp_path, "m", "it")
+    _run([Subtitle(0, 1, "Hi.")], cache=cache)
+    prompts = []
+    fake = FakeTranslator(lambda p: (prompts.append(p), echo(p))[1])
+    _run([Subtitle(0, 1, "Hi.")], cache=cache, translator=fake)
+    assert prompts == []                                   # stessa richiesta: dalla cache
+    _run([Subtitle(0, 1, "Hi.")], cache=cache, translator=fake, glossary=["Hi"])
+    assert len(prompts) == 1 and "Keep these terms unchanged: Hi" in prompts[0]
+    translate_subtitles([Subtitle(0, 1, "Hi.")], fake, subtitle_format="film",
+                        source_lang="es", target_lang="it", cache=cache)
+    assert len(prompts) == 2

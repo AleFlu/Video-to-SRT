@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 N_CTX = 4096
 MAX_TOKENS = 1024
 
+# Architettura scritta nel .gguf di Gemma 4 (general.architecture)
+GEMMA4_ARCHITECTURE = "gemma4"
+
 
 class Translator(Protocol):
     """Quello che serve alla traduzione: completare un prompt e liberare il modello."""
@@ -35,7 +38,7 @@ def gemma4_turn(prompt: str) -> str:
 
 
 class LlamaTranslator:
-    """Gemma 4 su llama.cpp. Il caricamento richiede qualche secondo e circa 4 GB."""
+    """Gemma 4 (o un altro .gguf scelto a mano) su llama.cpp. Il caricamento richiede qualche secondo e circa 4 GB."""
 
     def __init__(self, path: Path):
         from llama_cpp import Llama
@@ -43,10 +46,18 @@ class LlamaTranslator:
         logger.info("Carico il modello di traduzione %s", path)
         self._llm: Optional[Any] = Llama(model_path=str(path), n_gpu_layers=-1,
                                          n_ctx=N_CTX, verbose=False)
+        # Gemma 4 con i suoi turni scritti a mano (ragionamento spento); un altro .gguf
+        # scelto dall'utente con il modello di chat che porta nel file
+        metadata = getattr(self._llm, "metadata", None) or {}
+        self._gemma4 = metadata.get("general.architecture") == GEMMA4_ARCHITECTURE
 
     def complete(self, prompt: str) -> str:
         if self._llm is None:
             raise RuntimeError("Modello di traduzione già chiuso")
+        if not self._gemma4:
+            out = self._llm.create_chat_completion(
+                [{"role": "user", "content": prompt}], temperature=0, max_tokens=MAX_TOKENS)
+            return out["choices"][0]["message"]["content"] or ""
         out = self._llm.create_completion(gemma4_turn(prompt), temperature=0,
                                           max_tokens=MAX_TOKENS)
         return out["choices"][0]["text"]
