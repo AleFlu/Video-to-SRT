@@ -83,7 +83,8 @@ def test_a_function_defined_at_runtime_runs_in_a_thread(tmp_path):
 # ── Modello di traduzione: versione fissata e impronta ───────────────────────
 
 def _fake_hub(monkeypatch, tmp_path, content: bytes):
-    import huggingface_hub
+    """huggingface_hub finto (in CI non è installato: arriva con faster-whisper)."""
+    import types
     calls = []
 
     def fake_download(repo_id, filename, revision=None, **kw):
@@ -94,7 +95,8 @@ def _fake_hub(monkeypatch, tmp_path, content: bytes):
         path.write_bytes(content)
         return str(path)
 
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_download)
+    monkeypatch.setitem(sys.modules, "huggingface_hub",
+                        types.SimpleNamespace(hf_hub_download=fake_download))
     return calls
 
 
