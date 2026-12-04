@@ -184,3 +184,37 @@ def test_style_chosen_in_export_tab_goes_to_preview_project_and_video(project, m
     w = _FakeWorker.created[-1]
     assert w.caption.key == "evidenza"
     assert [t for _a, _b, t in w.words[0]] == ["Ciao", "a", "tutti"]
+
+
+def test_style_chosen_in_export_tab_is_an_unsaved_change_that_can_be_undone(project):
+    """Cambiare stile è una modifica: chiudere chiede di salvare, l'autosave la tiene,
+    ⌘Z la annulla (prima lo stile cambiato si perdeva senza domande)."""
+    pw, _tmp = project
+    pw._set_caption_style("classico")               # come all'apertura del progetto
+    before = pw.project.caption_style
+    assert not pw.workspace.is_modified()
+    combo = pw.export_tab._panel.style_row.combo
+    combo.setCurrentIndex(combo.findData("contorno"))
+    combo.setCurrentIndex(combo.findData("evidenza"))
+    assert pw.workspace.is_modified()
+    stack = pw.workspace.timeline.undo_stack
+    assert stack.count() == 1                       # scelte di fila: un solo passo
+    stack.undo()
+    assert pw.project.caption_style == before
+    assert pw.export_tab.caption_style() == pw.workspace.preview._caption.key
+    assert not pw.workspace.is_modified()
+
+
+def test_style_of_a_loaded_project_is_not_a_change(project):
+    pw, _tmp = project
+    pw._set_caption_style("evidenza")
+    assert not pw.workspace.is_modified()
+
+
+def test_going_back_to_the_same_style_is_not_a_change(project):
+    pw, _tmp = project
+    pw._set_caption_style("classico")
+    combo = pw.export_tab._panel.style_row.combo
+    combo.setCurrentIndex(combo.findData("contorno"))
+    combo.setCurrentIndex(combo.findData("classico"))
+    assert not pw.workspace.is_modified()

@@ -50,8 +50,10 @@ class _FakeTranslation(QObject):
     finished = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
+    downloaded = Signal(object)
     plan = {}
     started = []
+    gate = threading.Event()          # download finito (con plan["download"] == "wait")
 
     def __init__(self, subs, **kw):
         super().__init__()
@@ -64,6 +66,11 @@ class _FakeTranslation(QObject):
         self._stop.set()
 
     def run(self):
+        if self.kw.get("download_only"):
+            if self.plan.get("download") == "wait":
+                self.gate.wait(5)
+            self.downloaded.emit(Path("scaricato.gguf"))
+            return
         how = self.plan.get("how", "ok")
         if how in ("wait", "half"):             # gira finché non lo si ferma
             if how == "half":
@@ -100,6 +107,7 @@ def fakes(monkeypatch, tmp_path):
     _FakeTranscription.plan = {}
     _FakeTranslation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs]}
     _FakeTranslation.started = []
+    _FakeTranslation.gate = threading.Event()
 
     def transcription(segments, language):
         _FakeTranscription.plan = {"segments": segments, "language": language}
@@ -732,3 +740,73 @@ def test_closing_a_waiting_project_drops_it_from_the_queue(fakes):
     _pump(lambda: not a.is_running())
     _settle()
     assert len(fakes.translation.started) == 1
+
+
+def test_downloading_the_translation_model_does_not_hold_the_queue(fakes, monkeypatch):
+    """Il download del modello (4,6 GB, minuti) non occupa memoria: intanto le trascrizioni
+    degli altri progetti partono e Whisper resta caricato; poi la traduzione aspetta il
+    suo turno come sempre."""
+    import ui.progress_widget as prw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _WaitingTranscription)
+    _WaitingTranscription.started = []
+    a, b = prw.ProgressWidget(), prw.ProgressWidget()
+    fakes.translation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs],
+                              "download": "wait"}
+    a.start_translation([Subtitle(0, 1, "Hi.")], model_path=None, subtitle_format="film",
+                        source_lang="en", target_lang="it")
+    assert _pump(lambda: len(fakes.translation.started) == 1)
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    b.start(str(clip), {})
+    assert _pump(lambda: bool(_WaitingTranscription.started))     # B non aspetta il download
+    assert fakes.released == []
+    done = []
+    a.translation_done.connect(done.append)
+    fakes.translation.gate.set()                                  # download finito
+    _settle()
+    assert len(fakes.translation.started) == 1 and not done       # aspetta la trascrizione
+    b.request_stop()
+    assert _pump(lambda: bool(done))
+    assert fakes.translation.started[1]["model_path"] == Path("scaricato.gguf")
+    assert fakes.released == [True]
+    _pump(lambda: not a.is_running() and not b.is_running())
+
+
+def test_translation_waits_while_another_copy_of_the_app_translates(fakes, monkeypatch,
+                                                                     isolated_work_locks):
+    """Due copie dell'app (su Windows ogni avvio è un processo nuovo): la coda vale anche
+    fra loro, e la traduzione parte da sola quando l'altra copia ha finito."""
+    import ui.progress_widget as prw
+    from core.work_locks import TRANSLATION_LOCK
+    from tests.test_work_locks import other_copy_holding
+    monkeypatch.setattr(prw, "POLL_MS", 20)
+    a = prw.ProgressWidget()
+    done = []
+    a.translation_done.connect(done.append)
+    with other_copy_holding(isolated_work_locks / TRANSLATION_LOCK):
+        _translate(a)
+        _settle(30)
+        assert fakes.translation.started == [] and fakes.released == []
+        assert "attesa" in a.title_lbl.text().lower()
+    assert _pump(lambda: bool(done))
+    assert fakes.released == [True]
+
+
+def test_transcription_waits_while_another_copy_of_the_app_translates(fakes, monkeypatch,
+                                                                       isolated_work_locks):
+    import ui.progress_widget as prw
+    from core.work_locks import TRANSLATION_LOCK
+    from tests.test_work_locks import other_copy_holding
+    monkeypatch.setattr(prw, "POLL_MS", 20)
+    monkeypatch.setattr(prw, "TranscriptionWorker", _WaitingTranscription)
+    _WaitingTranscription.started = []
+    a = prw.ProgressWidget()
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    with other_copy_holding(isolated_work_locks / TRANSLATION_LOCK):
+        a.start(str(clip), {})
+        _settle(30)
+        assert _WaitingTranscription.started == []
+    assert _pump(lambda: bool(_WaitingTranscription.started))
+    a.request_stop()
+    _pump(lambda: not a.is_running())

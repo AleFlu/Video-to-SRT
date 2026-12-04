@@ -124,3 +124,17 @@ def test_worker_download_failure_and_cancel(tmp_path, monkeypatch):
     w._model_path = None
     w.run()
     assert got["cancelled"] == [True]
+
+
+def test_download_only_downloads_and_does_not_load_the_model(tmp_path, monkeypatch):
+    import core.translation_worker as tw
+    monkeypatch.setattr(tw, "download", lambda **kw: tmp_path / "scaricato.gguf")
+    loaded = []
+    w = TranslationWorker([Subtitle(0, 1, "Hi.")], model_path=None, subtitle_format="film",
+                          source_lang="en", target_lang="it", cache_dir=tmp_path,
+                          translator_factory=lambda p: loaded.append(p),
+                          download_only=True)
+    got = []
+    w.downloaded.connect(got.append)
+    w.run()
+    assert got == [tmp_path / "scaricato.gguf"] and loaded == []

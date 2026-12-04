@@ -40,7 +40,7 @@ from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, projec
 from core.translation_models import (
     CUSTOM_PATH_SETTINGS_KEY, cached_path, current_key, current_model, enough_space,
     llama_unavailable_reason, resolve_model)
-from core.undo_commands import ReplaceSubtitlesCommand
+from core.undo_commands import CaptionStyleCommand, ReplaceSubtitlesCommand
 from core.whisper_models import hub_cache_dir
 from core.v2srt_io import load_project, is_v2srt, save_project, EXTENSION as V2SRT_EXT
 from core import subtitle_render
@@ -271,7 +271,7 @@ class ProjectWidget(QWidget):
         self.export_tab.export_ass_requested.connect(self._on_tab_export_ass)
         self.export_tab.save_v2srt_requested.connect(self._on_tab_save_v2srt)
         self.export_tab.export_video_requested.connect(self._on_tab_export_video)
-        self.export_tab.caption_style_changed.connect(self._set_caption_style)
+        self.export_tab.caption_style_changed.connect(self._on_caption_style_chosen)
 
     # ── Tab switching ──────────────────────────────────────────────────────────
 
@@ -723,6 +723,14 @@ class ProjectWidget(QWidget):
             self.project.subtitle_format, self.project.speakers_setting,
             self.project.source_language if translated else "",
             self.project.target_language if translated else ""))
+
+    def _on_caption_style_chosen(self, key: str) -> None:
+        """Stile scelto nella tab Esportazione: una modifica annullabile del progetto."""
+        new = subtitle_render.caption_style(key).key
+        old = self.project.caption_style
+        if new != self.project.caption_style:
+            self.workspace.timeline.undo_stack.push(
+                CaptionStyleCommand(self._set_caption_style, old, new))
 
     def _set_caption_style(self, key: str) -> None:
         """Stile dei sottotitoli sul video del progetto: anteprima, tab Esportazione e video

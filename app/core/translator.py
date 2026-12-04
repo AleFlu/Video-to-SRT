@@ -24,10 +24,16 @@ MAX_TOKENS = 1024
 GEMMA4_ARCHITECTURE = "gemma4"
 
 
+class TranslationStopped(Exception):
+    """La risposta si è fermata a metà perché ``should_stop`` lo ha chiesto (Interrompi)."""
+
+
 class Translator(Protocol):
     """Quello che serve alla traduzione: completare un prompt e liberare il modello."""
 
     def complete(self, prompt: str) -> str: ...
+
+    def stop_when(self, should_stop: Optional[Callable[[], bool]]) -> None: ...
 
     def close(self) -> None: ...
 
@@ -50,17 +56,34 @@ class LlamaTranslator:
         # scelto dall'utente con il modello di chat che porta nel file
         metadata = getattr(self._llm, "metadata", None) or {}
         self._gemma4 = metadata.get("general.architecture") == GEMMA4_ARCHITECTURE
+        self._should_stop: Optional[Callable[[], bool]] = None
+
+    def stop_when(self, should_stop: Optional[Callable[[], bool]]) -> None:
+        """``should_stop()`` vero = la risposta in corso si ferma al token successivo
+        (un blocco di 25 sottotitoli dura fino a ~40 s su 8 GB) e ``complete`` solleva
+        TranslationStopped."""
+        self._should_stop = should_stop
+
+    def _stopping(self) -> bool:
+        return self._should_stop is not None and bool(self._should_stop())
 
     def complete(self, prompt: str) -> str:
         if self._llm is None:
             raise RuntimeError("Modello di traduzione già chiuso")
         if not self._gemma4:
+            # il modello di chat di llama-cpp-python non accetta un criterio di arresto:
+            # si ferma a fine risposta
             out = self._llm.create_chat_completion(
                 [{"role": "user", "content": prompt}], temperature=0, max_tokens=MAX_TOKENS)
-            return out["choices"][0]["message"]["content"] or ""
-        out = self._llm.create_completion(gemma4_turn(prompt), temperature=0,
-                                          max_tokens=MAX_TOKENS)
-        return out["choices"][0]["text"]
+            text = out["choices"][0]["message"]["content"] or ""
+        else:
+            out = self._llm.create_completion(
+                gemma4_turn(prompt), temperature=0, max_tokens=MAX_TOKENS,
+                stopping_criteria=lambda _ids, _logits: self._stopping())
+            text = out["choices"][0]["text"]
+        if self._stopping():
+            raise TranslationStopped()            # risposta a metà: non si usa
+        return text
 
     def close(self) -> None:
         """Libera il modello (memoria della GPU compresa)."""
@@ -81,6 +104,10 @@ class FakeTranslator:
     def __init__(self, reply: Callable[[str], str]):
         self._reply = reply
         self.closed = False
+        self.should_stop: Optional[Callable[[], bool]] = None
+
+    def stop_when(self, should_stop: Optional[Callable[[], bool]]) -> None:
+        self.should_stop = should_stop
 
     def complete(self, prompt: str) -> str:
         return self._reply(prompt)

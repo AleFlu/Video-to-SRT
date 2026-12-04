@@ -204,7 +204,14 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   worker, `needs_translation`) → autosave subito → `TranslationWorker`, che parte quando nessun
   altro progetto lavora (coda in `ui.progress_widget._Activity`: una traduzione aspetta ogni
   altro lavoro, una trascrizione aspetta solo le traduzioni; `engine.release_model()` al
-  momento della partenza: un solo modello in memoria su 8 GB) → progetto con `source_text`/`source_words` e
+  momento della partenza: un solo modello in memoria su 8 GB). Le stesse regole valgono fra
+  copie dell'app aperte insieme (su Windows ogni avvio è un processo) con le serrature di
+  `core.work_locks` in `app_cache_dir()/locks` (chi è in coda riprova ogni `POLL_MS`; nei
+  test una cartella a parte, `conftest.isolated_work_locks`). Il download del modello
+  (`download_only`) parte subito, fuori dalla coda: non occupa memoria; finito, la
+  traduzione chiede il suo turno. Interrompi ferma anche la risposta in corso
+  (`Translator.stop_when`, criterio di arresto di llama.cpp; il blocco interrotto non va
+  in cache) → progetto con `source_text`/`source_words` e
   `source_language`/`target_language`/`translation_model` (`source_language` è la lingua
   del video anche senza traduzione: "Traduci" la riusa e ritrova le righe in cache). Annullata
   o fallita: si apre il progetto trascritto, mai vuoto. Un risultato mai salvato né
@@ -272,7 +279,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   porta nel rettangolo del video con una scala (`paint_on_view`), quindi un nuovo stile si
   aggiunge lì e vale per entrambi. Stili pronti in `CAPTION_STYLES` (classico, grande, contorno,
   parola evidenziata), scelti nella tab Esportazione e salvati nel progetto
-  (`SubtitleProject.caption_style`, `.v2srt`); un reel (anche dinamico) parte da "parola
+  (`SubtitleProject.caption_style`, `.v2srt`; la scelta passa dalla pila di annullamento,
+  `CaptionStyleCommand`, così conta come modifica non salvata); un reel (anche dinamico) parte da "parola
   evidenziata", un film da "classico". Con la parola evidenziata l'esportazione fa un'immagine per parola
   (`burn_in.caption_frames`, tempi da `word_timing.word_spans`) e l'anteprima evidenzia la
   parola al playhead (`word_timing.active_word`).

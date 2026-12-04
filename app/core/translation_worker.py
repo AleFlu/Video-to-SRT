@@ -34,6 +34,7 @@ class TranslationWorker(QObject):
       - finished(list)  : sottotitoli tradotti (Subtitle)
       - failed(str)     : errore
       - cancelled()     : annullato dall'utente
+      - downloaded(Path): solo con ``download_only``, il modello scaricato
     """
 
     status = Signal(str)
@@ -42,12 +43,14 @@ class TranslationWorker(QObject):
     finished = Signal(list)
     failed = Signal(str)
     cancelled = Signal()
+    downloaded = Signal(object)
 
     def __init__(self, subs: Sequence[Subtitle], *, model_path: Optional[Path],
                  subtitle_format: str,
                  source_lang: str, target_lang: str, glossary: Sequence[str] = (),
                  cache_dir: Path,
-                 translator_factory: Callable[[Path], Translator] = LlamaTranslator):
+                 translator_factory: Callable[[Path], Translator] = LlamaTranslator,
+                 download_only: bool = False):
         super().__init__()
         self._subs: List[Subtitle] = list(subs)
         # None = il modello non c'è ancora: lo si scarica prima di tradurre
@@ -59,6 +62,8 @@ class TranslationWorker(QObject):
         self._cache_dir = Path(cache_dir)
         self._factory = translator_factory
         self._cancel = threading.Event()
+        # solo il download (fuori dalla coda dei lavori pesanti: non occupa memoria)
+        self._download_only = download_only
 
     def request_cancel(self) -> None:
         self._cancel.set()
@@ -83,6 +88,9 @@ class TranslationWorker(QObject):
 
     def run(self) -> None:
         if self._model_path is None and not self._download():
+            return
+        if self._download_only:
+            self.downloaded.emit(self._model_path)
             return
         cache = TranslationCache(self._cache_dir, self._model_path.stem, self._target_lang)
         cache.prune()

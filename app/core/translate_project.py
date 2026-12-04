@@ -24,7 +24,7 @@ from core.transcription_config import FORMAT_PRESETS, SOCIAL_FORMATS, Readabilit
 from core.translation import PROMPT_VERSION, char_budget, translate_cues
 from core.translation_cache import TranslationCache
 from core.translation_reflow import group_sentences, reflow
-from core.translator import Translator
+from core.translator import Translator, TranslationStopped
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +89,9 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
                         cancel_event: Optional[threading.Event] = None) -> List[Subtitle]:
     """I sottotitoli tradotti (``core.subtitle_model.translated``). ``on_progress(fatte,
     totale)`` conta le unità (sottotitoli nei film, frasi nei reel), ``on_text`` riceve
-    ogni riga tradotta. ``cancel_event`` si controlla tra un blocco e l'altro:
-    TranslationCancelled."""
+    ogni riga tradotta. ``cancel_event`` si controlla tra un blocco e l'altro e ferma
+    anche la risposta in corso (``Translator.stop_when``): TranslationCancelled, e il
+    blocco interrotto non va in cache."""
     fmt = subtitle_format if subtitle_format in FORMAT_PRESETS else "film"
     limits = ReadabilityLimits().with_format(fmt)
     units = _units(subs, fmt, limits)
@@ -114,6 +115,15 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
     def check_cancel():
         if cancel_event is not None and cancel_event.is_set():
             raise TranslationCancelled()
+
+    # Interrompi ferma anche la risposta in corso, non solo fra un blocco e l'altro
+    translator.stop_when(cancel_event.is_set if cancel_event is not None else None)
+
+    def complete(prompt: str) -> str:
+        try:
+            return translator.complete(prompt)
+        except TranslationStopped:
+            raise TranslationCancelled() from None
 
     def translate(indices: List[int], count: bool) -> None:
         """Traduce le unità ``indices``; le righe vuote o rifiutate restano None e non
@@ -140,7 +150,7 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
             check_cancel()
 
         _, stats = translate_cues([units[k][2] for k in indices],
-                                  [units[k][3] for k in indices], translator.complete,
+                                  [units[k][3] for k in indices], complete,
                                   source_lang=source_lang, target_lang=target_lang,
                                   glossary=glossary, on_lines=on_lines)
         logger.info("Traduzione: %d unità, %s", len(indices), stats)

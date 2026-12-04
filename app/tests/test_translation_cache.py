@@ -42,3 +42,13 @@ def test_missing_folder_is_created_on_write(tmp_path):
     assert c.get("a", 1) is None
     c.put_many([("a", 1, "x")])
     assert TranslationCache(tmp_path / "nuova", "m", "it").get("a", 1) == "x"
+
+
+def test_writing_does_not_depend_on_a_shared_temporary_file(tmp_path):
+    """Il file temporaneo ha un nome suo: quello di un'altra scrittura (un'altra copia
+    dell'app, o rimasto da un crash) non la rompe né la blocca."""
+    (tmp_path / "m__it.json.tmp").mkdir()
+    c = TranslationCache(tmp_path, "m", "it")
+    c.put_many([("Hello.", 40, "Ciao.")])
+    assert TranslationCache(tmp_path, "m", "it").get("Hello.", 40) == "Ciao."
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["m__it.json"]

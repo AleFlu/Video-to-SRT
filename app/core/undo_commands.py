@@ -9,6 +9,7 @@ Il `command_id` abilita il merge di comandi consecutivi dello stesso tipo
 from __future__ import annotations
 import bisect
 from dataclasses import replace
+from typing import Callable
 
 from PySide6.QtGui import QUndoCommand
 
@@ -437,3 +438,33 @@ class RenameSpeakerCommand(QUndoCommand):
 
     def undo(self):
         self.model.set_speaker_names(self._old)
+
+
+class CaptionStyleCommand(QUndoCommand):
+    """Stile dei sottotitoli sul video (dato del progetto, non di un sottotitolo): passa
+    dalla pila di annullamento perché conti come modifica non salvata. Più scelte di fila
+    sono un solo passo."""
+
+    _ID = 0x5717
+
+    def __init__(self, apply: Callable[[str], None], old: str, new: str):
+        super().__init__("Stile dei sottotitoli")
+        self._apply = apply
+        self._old = old
+        self._new = new
+
+    def id(self) -> int:  # noqa: A003 (API Qt)
+        return self._ID
+
+    def mergeWith(self, other: QUndoCommand) -> bool:  # noqa: N802 (API Qt)
+        if not isinstance(other, CaptionStyleCommand):
+            return False
+        self._new = other._new
+        self.setObsolete(self._new == self._old)    # tornati allo stile di prima
+        return True
+
+    def redo(self):
+        self._apply(self._new)
+
+    def undo(self):
+        self._apply(self._old)

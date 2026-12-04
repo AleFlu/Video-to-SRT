@@ -188,3 +188,23 @@ def test_cache_is_not_reused_with_another_glossary_or_source_language(tmp_path):
     translate_subtitles([Subtitle(0, 1, "Hi.")], fake, subtitle_format="film",
                         source_lang="es", target_lang="it", cache=cache)
     assert len(prompts) == 2
+
+
+def test_interrupted_block_raises_and_its_half_reply_is_not_cached(tmp_path):
+    """Il traduttore si ferma a metà risposta: annullato, e niente di quel blocco in cache."""
+    from core.translator import TranslationStopped
+    ev = threading.Event()
+    cache = TranslationCache(tmp_path, "m", "it")
+
+    class Stoppable(FakeTranslator):
+        def complete(self, prompt):
+            assert self.should_stop is not None and not self.should_stop()
+            ev.set()                           # l'utente preme Interrompi a metà
+            assert self.should_stop()
+            raise TranslationStopped()
+
+    with pytest.raises(TranslationCancelled):
+        _run([Subtitle(0, 1, "Hi.")], cache=cache, translator=Stoppable(echo),
+             cancel_event=ev)
+    assert TranslationCache(tmp_path, "m", "it").get(
+        "Hi.", char_budget(1.0, ReadabilityLimits()), _context("en")) is None

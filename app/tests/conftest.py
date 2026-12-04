@@ -164,3 +164,13 @@ def _no_translation_runtime(monkeypatch):
     import ui.project_widget as pjw
     monkeypatch.setattr(pjw, "llama_unavailable_reason",
                         lambda: "llama-cpp-python non installato")
+
+
+@pytest.fixture(autouse=True)
+def isolated_work_locks(tmp_path_factory, monkeypatch) -> Path:
+    """Serrature dei lavori pesanti fra copie dell'app (``core.work_locks``) in una cartella
+    del test: mai quelle dell'app vera, che potrebbe tradurre mentre girano i test."""
+    folder = tmp_path_factory.mktemp("locks")
+    from core import work_locks
+    monkeypatch.setattr(work_locks, "default_folder", lambda: folder)
+    return folder

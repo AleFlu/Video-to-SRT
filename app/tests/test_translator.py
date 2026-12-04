@@ -5,6 +5,8 @@ finto per i test. ``LlamaTranslator`` si prova a mano (serve il modello).
 
 from __future__ import annotations
 
+import pytest
+
 from core.translator import FakeTranslator, gemma4_turn
 
 
@@ -62,3 +64,33 @@ def test_another_gguf_uses_its_own_chat_template(monkeypatch):
     t = _llama(monkeypatch, "qwen3")
     assert t.complete("traduci") == "1. ciao"
     assert _FakeLlama.calls == [("chat", [{"role": "user", "content": "traduci"}])]
+
+
+class _StoppingLlama(_FakeLlama):
+    """Genera finché il criterio di arresto non dice basta (come llama.cpp, a ogni token)."""
+
+    def create_completion(self, prompt, **kw):
+        stop = kw.get("stopping_criteria")
+        text = ""
+        for token in ("1.", " ciao", " a", " tutti"):
+            if stop is not None and stop([], []):
+                break
+            text += token
+        return {"choices": [{"text": text}]}
+
+
+def test_interrupting_stops_the_generation_in_the_middle(monkeypatch):
+    """Interrompi non aspetta la fine del blocco (fino a ~40 s su 8 GB): il modello si
+    ferma al token dopo, e la risposta a metà non si usa."""
+    import sys
+    import types
+    from core.translator import LlamaTranslator, TranslationStopped
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=_StoppingLlama))
+    monkeypatch.setattr(_FakeLlama, "architecture", "gemma4")
+    t = LlamaTranslator("m.gguf")
+    stop = {"now": False}
+    t.stop_when(lambda: stop["now"])
+    assert t.complete("traduci") == "1. ciao a tutti"
+    stop["now"] = True
+    with pytest.raises(TranslationStopped):
+        t.complete("traduci")
