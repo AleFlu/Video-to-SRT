@@ -1,6 +1,7 @@
 """Scarica i modelli per riconoscere chi parla in ``_build_speakers/`` (ignorata da git).
 
-Servono alla build (li include nell'app) e allo sviluppo (``engine.speaker_models_dir``).
+Servono alla build (li include nell'app) e a chi avvia dal codice (``engine.speaker_models_dir``);
+lo lanciano anche ``install.sh`` e ``setup_windows.bat``.
 Fonte: release GitHub di k2-fsa/sherpa-onnx. Ogni file è controllato con SHA-256; i file
 già presenti e corretti non si riscaricano.
 
@@ -51,8 +52,11 @@ def _ok(path: Path, digest: str) -> bool:
 
 def _fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "videosrt-build"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.read()
+    except OSError as exc:  # rete assente o GitHub irraggiungibile: messaggio, non traceback
+        sys.exit(f"❌  Download non riuscito ({exc}): {url}")
 
 
 def _write(rel: str, data: bytes, digest: str) -> None:

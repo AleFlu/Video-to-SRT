@@ -145,6 +145,16 @@ fi
 step "Modello Whisper"
 info "Si sceglie e si scarica dall'app, alla prima trascrizione."
 
+# ── 7b. Modelli per riconoscere chi parla (~40 MB) ───────────────────────────
+# Senza rete l'installazione continua: "Chi parla" resta disattivato finché non si
+# rilancia tools/scarica_modelli_voci.py.
+step "Modelli per riconoscere chi parla"
+if python "$REPO_ROOT/tools/scarica_modelli_voci.py"; then
+    ok "Modelli delle voci pronti"
+else
+    warn "Non scaricati: più tardi lancia python tools/scarica_modelli_voci.py"
+fi
+
 # ── 8. Test rapido ────────────────────────────────────────────────────────────
 step "Verifica importazioni Python"
 python3 -c "

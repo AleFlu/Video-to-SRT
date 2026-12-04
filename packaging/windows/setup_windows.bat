@@ -81,6 +81,15 @@ REM ── Modello Whisper ─────────────────�
 REM L'app propone il modello adatto al computer e lo scarica alla prima trascrizione.
 echo [INFO] Modello Whisper: si sceglie e si scarica dall'app alla prima trascrizione.
 
+REM ── Modelli per riconoscere chi parla (~40 MB) ───────────────────────────────
+REM Senza rete il setup continua: "Chi parla" resta disattivato finche' non si
+REM rilancia tools\scarica_modelli_voci.py.
+echo [INFO] Modelli per riconoscere chi parla...
+python "%REPO_ROOT%\tools\scarica_modelli_voci.py"
+if errorlevel 1 (
+    echo [AVVISO] Non scaricati: piu' tardi lancia python tools\scarica_modelli_voci.py
+)
+
 echo.
 echo [OK] Setup completato.
 echo.

@@ -198,7 +198,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   modello della tabella e in `SubtitleProject.speaker_names` (.v2srt, campi facoltativi).
   L'a capo dell'esportazione rispetta gli a capo già presenti (dialoghi). Mai bloccante:
   senza sherpa-onnx o modelli i sottotitoli escono senza voci. Modelli in `_build_speakers/`
-  (`tools/scarica_modelli_voci.py`, SHA-256), inclusi nell'app in `speaker_models/`;
+  (`tools/scarica_modelli_voci.py`, SHA-256, lanciato anche da `install.sh` e
+  `setup_windows.bat`), inclusi nell'app in `speaker_models/`;
   `tools/diarizza_prova.py` mostra chi parla su una clip. Predefinito "off".
   Nella Home la riga sotto il menu dice perché non è disponibile o quanto costa
   (`SPEAKER_SECS_PER_MIN`, ~10 s per minuto di audio); resta anche con REEL (interviste).

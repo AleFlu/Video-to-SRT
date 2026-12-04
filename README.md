@@ -62,7 +62,7 @@ the first setup the app works offline.
 ## Getting started
 
 There are no ready-made downloads yet: you set the app up from this repository. The scripts do
-the work: they install FFmpeg and Python packages, then start the app.
+the work: they install FFmpeg, the Python packages and the voice models, then start the app.
 
 1. **Download the code:** green **Code** button → **Download ZIP** (and unzip it), or
    `git clone https://github.com/AleFlu/Video-to-SRT.git`.
@@ -81,8 +81,6 @@ Later runs: `source .venv/bin/activate && python app/main.py` (Windows:
 `.venv\Scripts\activate` then `python app\main.py`).
 
 **Optional extras**
-- **Who is speaking** — download the two voice models (~40 MB) once:
-  `python tools/scarica_modelli_voci.py`
 - **Translation on Windows or Intel Mac** — install `llama-cpp-python` by hand
   ([instructions](https://github.com/abetlen/llama-cpp-python#installation)). Without it the app
   transcribes and tells you that translation is not available.
@@ -153,8 +151,8 @@ with many tabs) during long translations, or the model has to be re-read from di
 
 - **Translation is not offered:** on Windows and Intel Macs install `llama-cpp-python` (see
   *Optional extras*); the result screen says why a translation was not done.
-- **"Who is speaking" is greyed out:** download the voice models with
-  `python tools/scarica_modelli_voci.py`; the Home screen says what is missing.
+- **"Who is speaking" is greyed out:** the setup downloads the voice models; if it could not
+  (no internet), run `python tools/scarica_modelli_voci.py`. The Home screen says what is missing.
 - **Something went wrong:** the log is `videosrt.log` in `~/Library/Caches/VideoSRT` (Mac),
   `%LOCALAPPDATA%\VideoSRT` (Windows) or `~/.cache/VideoSRT` (Linux). Autosaves are there too.
 - **Check a built app:** `Video-to-SRT.app/Contents/MacOS/Video-to-SRT --self-test` (exit code 0 = everything works).

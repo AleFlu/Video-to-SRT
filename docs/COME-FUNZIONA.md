@@ -415,7 +415,7 @@ Il **download** di un modello non entra nella coda: non occupa memoria e parte s
 |---|---|---|
 | Whisper (tiny … large-v3) | Hugging Face, alla prima trascrizione, dopo una domanda | cache di Hugging Face (`~/.cache/huggingface/hub`) |
 | Gemma 4 | Hugging Face, alla prima traduzione, dopo una domanda | cache di Hugging Face |
-| Voci (sherpa-onnx) | `tools/scarica_modelli_voci.py`; nell'app compilata sono inclusi | `_build_speakers/` (sviluppo) |
+| Voci (sherpa-onnx) | `tools/scarica_modelli_voci.py`, lanciato da `install.sh` e `setup_windows.bat`; nell'app compilata sono inclusi | `_build_speakers/` (sviluppo) |
 | Silero VAD | incluso in faster-whisper | — |
 
 I download girano in un processo a parte: **Annulla** lo ferma davvero, e il download
