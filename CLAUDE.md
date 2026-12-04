@@ -201,8 +201,10 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   da Hugging Face, scaricato una volta dopo la domanda all'avvio, oppure un `.gguf` scelto a mano in
   `translation/model_path`) via llama-cpp-python (`core.translator.LlamaTranslator`, turni
   `<|turn>user … <turn|>`: `gemma4_turn`). Flusso: Avvia → trascrizione → (`language` del
-  worker, `needs_translation`) → autosave subito → `engine.release_model()` (un solo modello
-  in memoria su 8 GB) → `TranslationWorker` → progetto con `source_text`/`source_words` e
+  worker, `needs_translation`) → autosave subito → `TranslationWorker`, che parte quando nessun
+  altro progetto lavora (coda in `ui.progress_widget._Activity`: una traduzione aspetta ogni
+  altro lavoro, una trascrizione aspetta solo le traduzioni; `engine.release_model()` al
+  momento della partenza: un solo modello in memoria su 8 GB) → progetto con `source_text`/`source_words` e
   `source_language`/`target_language`/`translation_model` (`source_language` è la lingua
   del video anche senza traduzione: "Traduci" la riusa e ritrova le righe in cache). Annullata
   o fallita: si apre il progetto trascritto, mai vuoto. Un risultato mai salvato né
@@ -210,7 +212,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   video nel progetto chiede Salva / Non salvare, e un nuovo Avvia svuota l'editor. Prompt "via di mezzo" e blocchi da 25
   (`core.translation`); film sottotitolo per sottotitolo, reel e Dinamico frase intera
   ridivisa nell'intervallo della frase (`core.translation_reflow`) con punteggiatura
-  leggera. Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni), con
+  leggera. La velocità (`translation_speed`) si impara solo se il modello ha tradotto almeno
+  metà dei sottotitoli (il resto in cache). Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni), con
   chiave che comprende lingua d'origine, glossario e `PROMPT_VERSION` (`cache_context`).
   Righe vuote o rifiuti del modello (`is_unusable`) non vanno in cache: si richiedono una
   volta, poi resta l'originale. Un `.gguf` che non è Gemma 4 usa il suo modello di chat. Editor:

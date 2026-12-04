@@ -75,6 +75,8 @@ class _FakeTranslation(QObject):
         elif how == "fail":
             self.failed.emit("memoria finita")
         else:
+            # come il worker vero: prima la parte già in cache, poi il resto
+            self.progress.emit(self.plan.get("cached", 0.0))
             self.progress.emit(1.0)
             self.finished.emit(self.plan["fn"](self._subs))
 
@@ -558,3 +560,175 @@ def test_editor_translation_with_an_invalid_glossary_stays_in_the_editor(project
     assert warned and "Glossario" in warned[0]
     assert fakes.translation.started == [] and not project.progress.is_running()
     assert project.is_editor_current() and project.tab_bar.is_unlocked()
+
+
+@pytest.mark.parametrize("cached, saved", [(0.0, True), (0.4, True), (0.8, False),
+                                           (1.0, False)])
+def test_speed_is_not_learned_from_a_translation_done_from_the_cache(project, fakes,
+                                                                     cached, saved):
+    # Una traduzione ripresa (quasi tutta in cache) salvava una velocità irreale e la
+    # stima della Home diventava troppo ottimista
+    from PySide6.QtCore import QSettings
+    from core.translation_models import speed_key
+    key = speed_key(fakes.tmp / "m.gguf")
+    QSettings("VideoSRT", "v2").setValue(key, 99.0)
+    fakes.translation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs],
+                              "cached": cached}
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert project.project.is_translated()
+    value = float(QSettings("VideoSRT", "v2").value(key))
+    assert (value != 99.0) is saved
+    QSettings("VideoSRT", "v2").remove(key)
+
+
+def test_speed_counts_only_the_subtitles_the_model_translated(fakes):
+    from ui.progress_widget import translation_speed
+    assert translation_speed(10.0, 10, 0.0) == 1.0
+    assert translation_speed(10.0, 10, 0.5) == 2.0        # 5 tradotti in 10 s
+    assert translation_speed(10.0, 10, 0.6) is None       # troppo poco per misurare
+    assert translation_speed(10.0, 0, 0.0) is None
+
+
+# ── Un solo lavoro pesante alla volta fra i progetti ─────────────────────────
+# Su un Mac da 8 GB due modelli di traduzione (o Whisper e Gemma) non stanno insieme: chi
+# traduce aspetta che gli altri progetti abbiano finito, e nessuna trascrizione parte
+# mentre un altro progetto traduce.
+
+def _translate(progress):
+    progress.start_translation([Subtitle(0, 1, "Hi.")], model_path=Path("m.gguf"),
+                               subtitle_format="film", source_lang="en", target_lang="it")
+
+
+def _pump(cond, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while not cond() and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    return cond()
+
+
+def _settle(rounds=20):
+    for _ in range(rounds):
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+class _WaitingTranscription(_FakeTranscription):
+    """Trascrizione che gira finché non la si ferma (poi finisce normalmente)."""
+    started = []
+
+    def __init__(self, params):
+        super().__init__(params)
+        self._stop = threading.Event()
+        _WaitingTranscription.started.append(params)
+
+    def request_cancel(self):
+        self._stop.set()
+
+    def run(self):
+        self._stop.wait(5)
+        self.finished.emit([{"start": 0.0, "end": 1.0, "text": "Hi."}])
+
+
+def test_a_second_translation_waits_for_the_first(fakes):
+    from ui.progress_widget import ProgressWidget
+    a, b = ProgressWidget(), ProgressWidget()
+    fakes.translation.plan = {"how": "wait"}
+    _translate(a)
+    assert _pump(lambda: len(fakes.translation.started) == 1)
+    _translate(b)
+    _settle()
+    assert len(fakes.translation.started) == 1               # B non carica un altro modello
+    assert b.is_running() and "attesa" in b.title_lbl.text().lower()
+    fakes.translation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs]}
+    done = []
+    b.translation_done.connect(done.append)
+    a.request_stop()
+    assert _pump(lambda: bool(done))                         # finita A, parte B da sola
+    assert len(fakes.translation.started) == 2
+    assert not a.is_running() and not b.is_running()
+
+
+def test_translation_waits_for_a_transcription_in_another_project(fakes, monkeypatch):
+    import ui.progress_widget as prw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _WaitingTranscription)
+    _WaitingTranscription.started = []
+    a, b = prw.ProgressWidget(), prw.ProgressWidget()
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    a.start(str(clip), {})
+    assert _pump(lambda: bool(_WaitingTranscription.started))
+    _translate(b)
+    _settle()
+    assert fakes.translation.started == [] and fakes.released == []   # Whisper ancora in uso
+    a.request_stop()
+    assert _pump(lambda: bool(fakes.translation.started))
+    assert fakes.released == [True]                  # Whisper liberato quando parte davvero
+    _pump(lambda: not b.is_running())
+
+
+def test_transcription_waits_while_another_project_translates(fakes, monkeypatch):
+    import ui.progress_widget as prw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _WaitingTranscription)
+    _WaitingTranscription.started = []
+    a, b = prw.ProgressWidget(), prw.ProgressWidget()
+    fakes.translation.plan = {"how": "wait"}
+    _translate(a)
+    assert _pump(lambda: len(fakes.translation.started) == 1)
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    b.start(str(clip), {})
+    _settle()
+    assert _WaitingTranscription.started == [] and b.is_running()
+    a.request_stop()
+    assert _pump(lambda: bool(_WaitingTranscription.started))
+    b.request_stop()
+    _pump(lambda: not b.is_running())
+
+
+def test_two_transcriptions_can_still_run_together(fakes, monkeypatch):
+    import ui.progress_widget as prw
+    monkeypatch.setattr(prw, "TranscriptionWorker", _WaitingTranscription)
+    _WaitingTranscription.started = []
+    a, b = prw.ProgressWidget(), prw.ProgressWidget()
+    clip = fakes.tmp / "clip.mp4"
+    clip.write_bytes(b"x")
+    a.start(str(clip), {})
+    b.start(str(clip), {})
+    assert _pump(lambda: len(_WaitingTranscription.started) == 2)
+    a.request_stop()
+    b.request_stop()
+    _pump(lambda: not a.is_running() and not b.is_running())
+
+
+def test_a_waiting_translation_can_be_cancelled(fakes):
+    from ui.progress_widget import ProgressWidget
+    a, b = ProgressWidget(), ProgressWidget()
+    fakes.translation.plan = {"how": "wait"}
+    _translate(a)
+    assert _pump(lambda: len(fakes.translation.started) == 1)
+    _translate(b)
+    cancelled = []
+    b.translation_cancelled.connect(lambda: cancelled.append(True))
+    b.request_stop()
+    assert cancelled == [True] and not b.is_running()
+    a.request_stop()
+    _pump(lambda: not a.is_running())
+    _settle()
+    assert len(fakes.translation.started) == 1              # B annullata non riparte
+
+
+def test_closing_a_waiting_project_drops_it_from_the_queue(fakes):
+    from ui.progress_widget import ProgressWidget
+    a, b = ProgressWidget(), ProgressWidget()
+    fakes.translation.plan = {"how": "wait"}
+    _translate(a)
+    assert _pump(lambda: len(fakes.translation.started) == 1)
+    _translate(b)
+    b.detach_and_stop()
+    a.request_stop()
+    _pump(lambda: not a.is_running())
+    _settle()
+    assert len(fakes.translation.started) == 1

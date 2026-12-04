@@ -19,7 +19,7 @@ import warnings
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSettings, Qt, Signal, QThread, QTimer
+from PySide6.QtCore import QObject, QSettings, Qt, Signal, QThread, QTimer
 from PySide6.QtGui import QPainter, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QSizePolicy,
@@ -81,6 +81,71 @@ def has_running_detached_threads() -> bool:
     return any(t.isRunning() for t, _w in _DETACHED)
 
 
+# ── Un lavoro pesante alla volta fra i progetti ───────────────────────────────
+# Su un Mac da 8 GB due modelli di traduzione, o Whisper e il modello di traduzione, non
+# stanno in memoria insieme: la traduzione parte solo quando nessun altro progetto lavora,
+# e una trascrizione non parte mentre un altro progetto traduce (due trascrizioni insieme
+# sì: usano lo stesso modello Whisper). Chi non può partire aspetta in coda e parte da
+# solo appena tocca a lui.
+
+TRANSCRIPTION = "transcription"
+TRANSLATION = "translation"
+
+
+class _Activity(QObject):
+    """I thread di lavoro di tutti i progetti (anche quelli sganciati da un progetto
+    chiuso, finché girano) e i ProgressWidget in attesa, in ordine di arrivo."""
+
+    def __init__(self):
+        super().__init__()
+        self._running: dict = {}      # QThread → TRANSCRIPTION | TRANSLATION
+        self._waiting: list = []      # ProgressWidget in coda
+
+    def busy_for(self, kind: str) -> bool:
+        kinds = set(self._running.values())
+        return bool(kinds) if kind == TRANSLATION else TRANSLATION in kinds
+
+    def add(self, thread: QThread, kind: str) -> None:
+        self._running[thread] = kind
+        # thread sganciato (progetto chiuso): conta finché non finisce davvero
+        thread.finished.connect(self._on_thread_finished)
+
+    def remove(self, thread: QThread) -> None:
+        if self._running.pop(thread, None) is not None:
+            self.wake()
+
+    def _on_thread_finished(self) -> None:
+        thread = self.sender()
+        if thread is not None and thread in self._running:
+            thread.wait(2000)
+            self.remove(thread)
+
+    def enqueue(self, widget) -> None:
+        if widget not in self._waiting:
+            self._waiting.append(widget)
+
+    def dequeue(self, widget) -> None:
+        if widget in self._waiting:
+            self._waiting.remove(widget)
+
+    def wake(self) -> None:
+        """Fa partire, in ordine, chi in coda adesso può."""
+        for widget in list(self._waiting):
+            if widget in self._waiting and not self.busy_for(widget._pending[0]):
+                self._waiting.remove(widget)
+                widget._launch_pending()
+
+
+_ACTIVITY: Optional[_Activity] = None
+
+
+def _activity() -> _Activity:
+    global _ACTIVITY
+    if _ACTIVITY is None:
+        _ACTIVITY = _Activity()
+    return _ACTIVITY
+
+
 # ── Fasi della trascrizione ───────────────────────────────────────────────────
 # Ricavate dai messaggi di stato già emessi da engine/worker, per parole chiave.
 # Un messaggio sconosciuto aggiorna solo la riga di stato: l'elenco non si rompe
@@ -99,6 +164,21 @@ _PH_PENDING, _PH_ACTIVE, _PH_DONE = "pending", "active", "done"
 # Nomi delle lingue d'arrivo nella fase della traduzione ("Traduzione in italiano")
 _TARGET_NAMES = {"it": "italiano", "en": "inglese", "es": "spagnolo", "fr": "francese",
                  "de": "tedesco"}
+
+
+# La velocità della traduzione si impara solo se il modello ha tradotto almeno questa
+# parte dei sottotitoli (il resto era in cache): con pochi il caricamento del modello pesa
+# troppo, con nessuno la velocità sarebbe irreale
+MIN_MODEL_SHARE = 0.5
+
+
+def translation_speed(secs: float, subtitles: int, cached: float) -> Optional[float]:
+    """Secondi per sottotitolo tradotto dal modello: ``secs`` di lavoro su ``subtitles``
+    sottotitoli, di cui la frazione ``cached`` già in cache. None se non è misurabile."""
+    share = 1.0 - max(0.0, min(1.0, cached))
+    if subtitles <= 0 or share < MIN_MODEL_SHARE:
+        return None
+    return round(secs / (subtitles * share), 3)
 
 
 def translation_phase_name(target_lang: str) -> str:
@@ -425,11 +505,14 @@ class ProgressWidget(QWidget):
 
         self._thread: QThread | None = None
         self._worker: TranscriptionWorker | None = None
+        # Lavoro chiesto ma in coda (un altro progetto occupa la memoria): (tipo, argomenti)
+        self._pending: Optional[tuple] = None
         self._source_path: str = ""
         self._language = ""           # lingua del video detta dal motore
         self._translating = False     # il worker in corso è quello della traduzione
         self._tr_frac = 0.0           # avanzamento della traduzione (0..1)
         self._tr_info: Optional[tuple] = None   # (inizio, sottotitoli, velocità valida)
+        self._tr_cached: Optional[float] = None  # parte già in cache (primo avanzamento)
         self._last_model_path: Optional[Path] = None
         self._phase_idx = -1          # fase corrente (-1 = non iniziata, 5 = tutte fatte)
 
@@ -692,7 +775,7 @@ class ProgressWidget(QWidget):
 
         ``config`` (TranscriptionConfig) porta i parametri avanzati; None = predefiniti.
         """
-        if self._thread is not None:
+        if self.is_running():
             return   # già in corso — non avviare due volte
 
         self._source_path = source_path
@@ -723,10 +806,42 @@ class ProgressWidget(QWidget):
         self.stop_btn.setEnabled(True)
         self.stop_btn.setToolTip("Interrompi la trascrizione  (Esc)")
 
-        # Avvia worker
         params = {"input_path": source_path, **settings}
         if config is not None:
             params["config"] = config
+        self._request(TRANSCRIPTION, params)
+
+    def _request(self, kind: str, args) -> None:
+        """Parte subito, oppure aspetta in coda che gli altri progetti liberino la memoria."""
+        self._pending = (kind, args)
+        if _activity().busy_for(kind):
+            _activity().enqueue(self)
+            self.title_lbl.setText("In attesa dell'altro progetto…")
+            self._append_log("In attesa che finisca il lavoro in un altro progetto")
+            return
+        self._launch_pending()
+
+    def _launch_pending(self) -> None:
+        kind, args = self._pending
+        self._pending = None
+        self._t_start = time.monotonic()
+        if kind == TRANSCRIPTION:
+            self.title_lbl.setText("Trascrizione in corso…")
+            self._launch_transcription(args)
+        else:
+            self._launch_translation(args)
+
+    def _cancel_pending(self) -> None:
+        """Annulla un lavoro ancora in coda (mai partito): come un annullamento."""
+        kind, _args = self._pending
+        self._pending = None
+        _activity().dequeue(self)
+        if kind == TRANSCRIPTION:
+            self._on_cancelled()
+        else:
+            self._on_tr_cancelled()
+
+    def _launch_transcription(self, params: dict) -> None:
         self._thread = QThread(self)
         self._worker = TranscriptionWorker(params)
         self._worker.moveToThread(self._thread)
@@ -747,11 +862,14 @@ class ProgressWidget(QWidget):
         for sig in (self._worker.failed, self._worker.cancelled):
             sig.connect(self._cleanup)
 
+        _activity().add(self._thread, TRANSCRIPTION)
         self._thread.start()
 
     def request_stop(self):
         """Cancella dall'esterno (es. closeEvent MainWindow)."""
-        if self._worker:
+        if self._pending is not None:
+            self._cancel_pending()
+        elif self._worker:
             self._worker.request_cancel()
 
     def detach_and_stop(self):
@@ -762,6 +880,9 @@ class ProgressWidget(QWidget):
         Qui lo riparentiamo all'applicazione e chiediamo il cancel cooperativo:
         il thread si autodistrugge quando il worker ritorna, senza bloccare la UI.
         """
+        if self._pending is not None:          # in coda: non parte più
+            _activity().dequeue(self)
+            self._pending = None
         if self._thread is None:
             return
         t, w = self._thread, self._worker
@@ -800,7 +921,8 @@ class ProgressWidget(QWidget):
         t.finished.connect(lambda: _release_detached(t))
 
     def is_running(self) -> bool:
-        return self._thread is not None
+        """True se lavora o se è in coda per farlo."""
+        return self._thread is not None or self._pending is not None
 
     # ---- Slots worker ----
 
@@ -910,7 +1032,7 @@ class ProgressWidget(QWidget):
 
     def _on_stop_clicked(self):
         """Click su Interrompi: chiede conferma (un click accidentale non perde il lavoro)."""
-        if self._worker and self._thread:
+        if self.is_running():
             self._confirm_and_stop()
         else:
             self._on_stop()
@@ -925,7 +1047,7 @@ class ProgressWidget(QWidget):
         self._set_note("Log copiato negli appunti")
 
     def _on_escape(self):
-        if self._worker and self._thread and self.stop_btn.isEnabled():
+        if self.is_running() and self.stop_btn.isEnabled():
             self._confirm_and_stop()
 
     def _confirm_and_stop(self):
@@ -943,7 +1065,9 @@ class ProgressWidget(QWidget):
             self._on_stop()
 
     def _on_stop(self):
-        if self._worker and self._thread:
+        if self._pending is not None:
+            self._cancel_pending()
+        elif self._worker and self._thread:
             self._worker.request_cancel()
             self.stop_btn.setEnabled(False)
             self._set_note("Annullamento in corso…")
@@ -976,7 +1100,7 @@ class ProgressWidget(QWidget):
         """Traduce ``subs`` dopo la trascrizione, nella stessa schermata: una fase in più
         in fondo all'elenco e "· en → it" nel riepilogo. ``model_path`` None = il modello
         si scarica prima."""
-        if self._thread is not None:
+        if self.is_running():
             return
         self._translating = True
         self._tr_frac = 0.0
@@ -999,14 +1123,25 @@ class ProgressWidget(QWidget):
         self._show_stop_button()
         self.stop_btn.setEnabled(True)
         self.stop_btn.setToolTip("Interrompi la traduzione  (Esc)")
-        # la velocità si misura solo senza download e vale per quel file di modello
-        self._tr_info = (time.monotonic(), len(subs), model_path)
         self._append_log(f"--- {name}: {len(subs)} sottotitoli ---")
+        self._request(TRANSLATION, dict(
+            subs=list(subs), model_path=model_path, subtitle_format=subtitle_format,
+            source_lang=source_lang, target_lang=target_lang, glossary=tuple(glossary)))
 
+    def _launch_translation(self, kw: dict) -> None:
+        import engine
+        # Whisper lascia la memoria al modello di traduzione (un solo modello su 8 GB): qui,
+        # quando la traduzione parte davvero, non prima di un'attesa in coda
+        engine.release_model()
+        self.title_lbl.setText(f"{self._phase_rows[-1].name}…")
+        # la velocità si misura solo senza download e vale per quel file di modello
+        self._tr_info = (time.monotonic(), len(kw["subs"]), kw["model_path"])
+        self._tr_cached = None
         self._thread = QThread(self)
         self._worker = TranslationWorker(
-            subs, model_path=model_path, subtitle_format=subtitle_format,
-            source_lang=source_lang, target_lang=target_lang, glossary=tuple(glossary),
+            kw["subs"], model_path=kw["model_path"], subtitle_format=kw["subtitle_format"],
+            source_lang=kw["source_lang"], target_lang=kw["target_lang"],
+            glossary=kw["glossary"],
             cache_dir=platform_support.app_cache_dir() / "translations")
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
@@ -1018,6 +1153,7 @@ class ProgressWidget(QWidget):
         self._worker.cancelled.connect(self._on_tr_cancelled)
         for sig in (self._worker.finished, self._worker.failed, self._worker.cancelled):
             sig.connect(self._cleanup)
+        _activity().add(self._thread, TRANSLATION)
         self._thread.start()
 
     def translation_model_path(self) -> Optional[Path]:
@@ -1030,6 +1166,9 @@ class ProgressWidget(QWidget):
 
     def _on_tr_progress(self, frac: float):
         self._tr_frac = max(0.0, min(1.0, float(frac)))
+        if self._tr_cached is None:
+            # il primo avanzamento è la parte trovata in cache, prima del modello
+            self._tr_cached = self._tr_frac
         self._show_progress(self._tr_frac)
 
     def _on_tr_text(self, text: str):
@@ -1046,9 +1185,9 @@ class ProgressWidget(QWidget):
     def _on_tr_finished(self, subs: list):
         if self._tr_info is not None:
             t0, n, model_path = self._tr_info
-            if model_path is not None and n:
-                QSettings("VideoSRT", "v2").setValue(
-                    speed_key(model_path), round((time.monotonic() - t0) / n, 3))
+            speed = translation_speed(time.monotonic() - t0, n, self._tr_cached or 0.0)
+            if model_path is not None and speed is not None:
+                QSettings("VideoSRT", "v2").setValue(speed_key(model_path), speed)
         self._tr_info = None
         self.progress.setValue(1000)
         self._set_pct(100)
@@ -1135,11 +1274,13 @@ class ProgressWidget(QWidget):
         # A questo punto worker.run è già ritornato (i segnali arrivano alla
         # fine), quindi l'attesa è in pratica immediata.
         if not t.wait(3000):
-            # Fallback: sgancia e lascia che si autodistrugga
+            # Fallback: sgancia e lascia che si autodistrugga (conta come lavoro in corso
+            # finché non finisce: vedi _Activity)
             t.setParent(None)   # niente parent: il teardown di Qt non lo distrugge mentre gira
             _DETACHED.append((t, w))
             t.finished.connect(lambda: _release_detached(t))
             return
+        _activity().remove(t)
         t.deleteLater()
         if w:
             w.deleteLater()

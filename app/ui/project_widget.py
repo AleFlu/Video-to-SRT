@@ -462,8 +462,8 @@ class ProjectWidget(QWidget):
 
     def _maybe_translate(self, segments: list, source_path: str, detected: str) -> bool:
         """Se serve la traduzione la fa partire e restituisce True: il progetto
-        trascritto si salva subito nell'autosave e Whisper lascia la memoria al modello
-        di traduzione. False = si apre il progetto trascritto (``_translation_note`` dice
+        trascritto si salva subito nell'autosave; Whisper lascia la memoria al modello
+        di traduzione quando questa parte davvero (``ProgressWidget``). False = si apre il progetto trascritto (``_translation_note`` dice
         perché la traduzione non c'è, se serviva)."""
         self._translation_note = ""
         config = getattr(self, "_pending_config", None) or TranscriptionConfig()
@@ -479,8 +479,6 @@ class ProjectWidget(QWidget):
         self._install_transcribed(segments, source_path)
         self._translation_source = (segments, source_path)
         self._write_autosave_now()
-        import engine
-        engine.release_model()
         source_lang = config.whisper_language or detected
         self._translation_langs = (source_lang, config.target_language)
         self.status_text.emit("Traduzione in corso…")
@@ -580,8 +578,6 @@ class ProjectWidget(QWidget):
             project_summary(self.project.subtitle_format, self.project.speakers_setting))
         self._go_progress()
         self.status_text.emit("Traduzione in corso…")
-        import engine
-        engine.release_model()          # un solo modello in memoria (Whisper precaricato)
         self.progress.start_translation(
             subs, model_path=self._translation_model,
             subtitle_format=self.project.subtitle_format or "film", source_lang=source,
