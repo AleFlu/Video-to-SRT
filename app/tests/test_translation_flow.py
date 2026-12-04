@@ -297,7 +297,15 @@ def test_transcription_only_with_automatic_is_remembered(project, fakes, monkeyp
     import ui.project_widget as pjw
     monkeypatch.setattr(pjw, "resolve_model", lambda custom="": None)
     asked = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or 0)
+
+    def answer(box):
+        # il risultato precedente (mai salvato) si scarta a ogni nuovo Avvia
+        if "salvato" in box.text():
+            return QMessageBox.Discard
+        asked.append(box.text())
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
     fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao."}], "it")
     _start(project, fakes.tmp, "auto", "it")
     fakes.run_all(project)
@@ -415,3 +423,138 @@ def test_home_button_is_not_covered_by_a_container_style(fakes):
         sheet = w.styleSheet().strip()
         assert not sheet or "{" in sheet, (w.objectName(), sheet)
         w = w.parentWidget()
+
+
+# ── Revisione dei flussi (4 dicembre) ────────────────────────────────────────
+
+def _answer(monkeypatch, button):
+    """Le domande (QMessageBox) rispondono ``button``; ritorna i testi chiesti."""
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or button)
+    return asked
+
+
+def test_new_video_in_the_same_project_replaces_the_old_subtitles(project, fakes,
+                                                                    monkeypatch):
+    # Un secondo video aperto (o trascinato) nel progetto: alla fine l'Editor e la tab
+    # Esportazione mostravano ancora i sottotitoli del primo, abbinati al nuovo video
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Primo video."}], "it")
+    _start(project, fakes.tmp, "it", "it")
+    fakes.run_all(project)
+    project._on_open_editor()
+    asked = _answer(monkeypatch, QMessageBox.Discard)
+    second = fakes.tmp / "secondo.mp4"
+    second.write_bytes(b"y" * 10)
+    project.open_path(str(second))
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Secondo video."}], "it")
+    project.home._on_file_selected(str(second))
+    project._on_start_requested(str(second), project.home._get_settings())
+    fakes.run_all(project)
+    assert len(asked) == 1                         # il primo non era salvato: si chiede
+    project.tab_bar.set_current(1)
+    assert [s.text for s in project.workspace.get_subtitles()] == ["Secondo video."]
+    project.tab_bar.set_current(2)
+    assert [s.text for s in project.export_tab.current_subtitles()] == ["Secondo video."]
+
+
+def test_new_video_is_not_started_if_the_question_is_cancelled(project, fakes, monkeypatch):
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Primo video."}], "it")
+    _start(project, fakes.tmp, "it", "it")
+    fakes.run_all(project)
+    _answer(monkeypatch, QMessageBox.Cancel)
+    second = fakes.tmp / "secondo.mp4"
+    second.write_bytes(b"y" * 10)
+    project.home._on_file_selected(str(second))
+    project._on_start_requested(str(second), project.home._get_settings())
+    assert not project.progress.is_running()
+    assert [s["text"] for s in project._segments_raw] == ["Primo video."]
+
+
+def test_closing_after_transcription_and_translation_asks_to_save(project, fakes,
+                                                                  monkeypatch):
+    # Chiudere subito dopo (senza aprire l'editor né esportare) buttava via minuti di
+    # trascrizione e traduzione, autosave compreso, senza una domanda
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    asked = _answer(monkeypatch, QMessageBox.Cancel)
+    assert project.can_close() is False and len(asked) == 1
+    _answer(monkeypatch, QMessageBox.Discard)
+    assert project.can_close() is True
+
+
+def test_a_saved_result_closes_without_questions(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    monkeypatch.setattr(pjw, "ask_save_path", lambda *a, **k: str(fakes.tmp / "p.v2srt"))
+    project.save_v2srt()
+    asked = _answer(monkeypatch, QMessageBox.Cancel)
+    assert project.can_close() is True and asked == []
+    from core.v2srt_io import load_project
+    saved, _ = load_project(str(fakes.tmp / "p.v2srt"))
+    assert [s.text for s in saved.subtitles] == ["Ciao."]
+
+
+def test_project_saved_from_the_export_tab_keeps_speaker_names(project, fakes, monkeypatch):
+    import json
+    import ui.project_widget as pjw
+    from core.undo_commands import RenameSpeakerCommand
+    fakes.transcription([{"start": 0.0, "end": 1.0, "text": "Ciao.", "speakers": ["1"]}],
+                        "it")
+    _start(project, fakes.tmp, "it", "it")
+    fakes.run_all(project)
+    project._on_open_editor()
+    tl = project.workspace.timeline
+    tl.undo_stack.push(RenameSpeakerCommand(tl.model, "1", "Nico"))
+    out = fakes.tmp / "p.v2srt"
+    monkeypatch.setattr(pjw, "ask_save_path", lambda *a, **k: str(out))
+    project.tab_bar.set_current(2)
+    project._on_tab_save_v2srt()
+    assert json.loads(out.read_text(encoding="utf-8"))["speaker_names"] == {"1": "Nico"}
+
+
+def test_resumed_translation_reuses_the_video_language(project, fakes, monkeypatch):
+    # La lingua rilevata non restava nel progetto (né nell'autosave): rilanciando
+    # "Traduci" si proponeva "Automatica", con un'altra chiave di cache, e le righe già
+    # tradotte si rifacevano tutte
+    from PySide6.QtWidgets import QInputDialog
+    from core.v2srt_io import load_project
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "wait"}
+    _start(project, fakes.tmp, "auto", "it")
+    deadline = time.monotonic() + 5
+    while not fakes.translation.started and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    autosaved, _ = load_project(str(project.autosave_path()))
+    assert autosaved.source_language == "en"
+    project.progress.request_stop()
+    fakes.run_all(project)
+    assert project.project.source_language == "en"
+    project._on_open_editor()
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: pytest.fail("lingua già nota")))
+    fakes.translation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs]}
+    project._on_translate_requested()
+    fakes.run_all(project)
+    assert fakes.translation.started[-1]["source_lang"] == "en"
+
+
+def test_editor_translation_with_an_invalid_glossary_stays_in_the_editor(project, fakes,
+                                                                         monkeypatch):
+    # Restava la schermata di avanzamento con le tab bloccate e nessun lavoro in corso
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "")
+    fakes.run_all(project)
+    project._on_open_editor()
+    project.home.glossary_edit.setText("x" * 150)
+    monkeypatch.setattr(project, "_ask_source_language", lambda: "en")
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: warned.append(a[2]) or QMessageBox.Ok))
+    project._on_translate_requested()
+    assert warned and "Glossario" in warned[0]
+    assert fakes.translation.started == [] and not project.progress.is_running()
+    assert project.is_editor_current() and project.tab_bar.is_unlocked()

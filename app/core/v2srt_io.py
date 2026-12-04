@@ -13,7 +13,7 @@ Schema:
   "speaker_names": {"1": "Nico"}, # opzionale: nomi dati alle voci
   "subtitle_format": "reel",     # opzionale: formato della trascrizione
   "speakers_setting": "2",       # opzionale: voci scelte per la trascrizione
-  "source_language": "en",       # opzionale: lingua del video (progetto tradotto)
+  "source_language": "en",       # opzionale: lingua del video (da Whisper)
   "target_language": "it",       # opzionale: lingua dei sottotitoli tradotti
   "translation_model": "gemma-4-E4B-it-Q4_0",  # opzionale: modello di traduzione
   "subtitles": [

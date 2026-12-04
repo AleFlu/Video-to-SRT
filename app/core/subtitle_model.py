@@ -168,8 +168,8 @@ class SubtitleProject:
     # "auto", "2"…). Vuoti = non noto (SRT importato, progetto vecchio)
     subtitle_format: str = ""
     speakers_setting: str = ""
-    # Traduzione: lingua del video ("en"…), lingua dei sottotitoli ("it") e modello usato.
-    # Vuoti = non tradotto
+    # Lingua del video ("en"…, nota dopo la trascrizione; vuota per un SRT importato) e,
+    # se tradotto, lingua dei sottotitoli ("it") e modello usato (vuoti = non tradotto)
     source_language: str = ""
     target_language: str = ""
     translation_model: str = ""

@@ -159,6 +159,11 @@ class ProjectWidget(QWidget):
         self._source_path: str  = ""
         self.project = SubtitleProject()
         self._editor_loaded: bool = False
+        # Risultato (trascrizione o traduzione) mai salvato né esportato: chiudere o
+        # trascrivere un altro video lo chiede, come le modifiche dell'editor
+        self._unsaved_result: bool = False
+        # Lingua del video (scelta o rilevata) dell'ultima trascrizione
+        self._video_language: str = ""
         self._burn_worker = None          # esportazione del video con i sottotitoli
         self._burn_dialog = None
 
@@ -408,6 +413,8 @@ class ProjectWidget(QWidget):
     def _on_start_requested(self, source_path: str, settings: dict):
         if not self._confirm_model_download(settings.get("model_size", "")):
             return
+        if not self._clear_for_new_transcription():
+            return
         # Configurazione completa (parametri avanzati inclusi), ricordata come ultima usata
         config = self.home.current_config()
         self._confirm_translation_download(config)
@@ -418,8 +425,22 @@ class ProjectWidget(QWidget):
         self.status_text.emit("Trascrizione in corso…")
         self.progress.start(source_path, settings, config=config)
 
+    def _clear_for_new_transcription(self) -> bool:
+        """Un video nuovo nel progetto: il lavoro di prima (modifiche o risultato non
+        salvato) si salva o si scarta, poi editor e risultato si svuotano, così alla fine
+        non restano i sottotitoli del video precedente. False = annullato."""
+        if not (self._segments_raw or self.workspace.get_subtitles()):
+            return True
+        if not self.confirm_discard_changes():
+            return False
+        self._reset_project()
+        self._lock_tabs()
+        return True
+
     def _on_transcription_done(self, segments: list, source_path: str):
         detected = self.progress.detected_language()
+        config = getattr(self, "_pending_config", None) or TranscriptionConfig()
+        self._video_language = config.whisper_language or detected or ""
         if self._maybe_translate(segments, source_path, detected):
             return
         self._show_transcribed(segments, source_path)
@@ -433,7 +454,9 @@ class ProjectWidget(QWidget):
         config = getattr(self, "_pending_config", None) or TranscriptionConfig()
         self.project.subtitle_format = config.readability.subtitle_format
         self.project.speakers_setting = config.speakers
-        self.project.source_language = ""
+        # La lingua del video resta nel progetto (e nell'autosave): "Traduci" la riusa e
+        # ritrova in cache le righe già tradotte (dopo un annullamento o un crash)
+        self.project.source_language = self._video_language
         self.project.target_language = ""
         self.project.translation_model = ""
 
@@ -523,15 +546,24 @@ class ProjectWidget(QWidget):
             # tradotto, anche solo in parte: i pezzi senza originale sono già italiani
             self.status_text.emit("I sottotitoli sono già tradotti")
             return
+        target = "it"
+        if self.project.source_language == target:
+            self.status_text.emit("I sottotitoli sono già in italiano")
+            return
         reason = llama_unavailable_reason()
         if reason:
             QMessageBox.warning(self, "Traduzione non disponibile",
                                 f"Traduzione non fatta: {reason}.")
             return
+        try:
+            glossary = self.home.current_config().decoding.glossary
+        except ValueError as e:      # prima di toccare la schermata: niente stati a metà
+            QMessageBox.warning(self, "Traduzione non disponibile",
+                                f"Glossario non valido. {e}")
+            return
         source = self.project.source_language or self._ask_source_language()
         if not source:
             return
-        target = "it"
         config = TranscriptionConfig(
             language=AUTO_LANGUAGE if source == "auto" else source, target_language=target)
         if not self._confirm_translation_download(config):
@@ -553,7 +585,7 @@ class ProjectWidget(QWidget):
         self.progress.start_translation(
             subs, model_path=self._translation_model,
             subtitle_format=self.project.subtitle_format or "film", source_lang=source,
-            target_lang=target, glossary=self.home.current_config().decoding.glossary)
+            target_lang=target, glossary=glossary)
 
     def _finish_editor_translation(self, subs: list) -> None:
         self._translation_from_editor = False
@@ -588,6 +620,7 @@ class ProjectWidget(QWidget):
         self._segments_raw = segments
         self._source_path  = source_path
         self._editor_loaded = False
+        self._unsaved_result = True
 
         self._install_transcribed(segments, source_path)
         self._refresh_project_info()
@@ -615,7 +648,7 @@ class ProjectWidget(QWidget):
         Carica i segmenti dell'ultima trascrizione nell'editor, chiedendo conferma
         se l'editor contiene modifiche non salvate. False se l'utente annulla.
         """
-        if not self.confirm_discard_changes():
+        if not self.confirm_discard_changes(include_result=False):
             return False
         self.workspace.load_result(self._segments_raw, self._source_path)
         self._editor_loaded = True
@@ -678,6 +711,8 @@ class ProjectWidget(QWidget):
         self._source_path = project.source_path
         self._segments_raw = [s.to_dict() for s in project.subtitles]
         self._editor_loaded = True
+        self._unsaved_result = False
+        self._video_language = project.source_language
         self.workspace.load_content(project.subtitles, project.source_path,
                                     project.speaker_names)
         self._set_caption_style(project.caption_style)
@@ -824,6 +859,9 @@ class ProjectWidget(QWidget):
         path = ask_save_path(self, fmt, title, initial)
         if not path:
             return
+        if fmt.is_project and self.workspace.get_subtitles():
+            # anche dalla tab Esportazione: i nomi dati alle persone stanno nell'editor
+            self.project.speaker_names = self.workspace.timeline.model.speaker_names()
         try:
             export_formats.write(subs, path, ext, source, self.project)
         except Exception as e:  # noqa: BLE001 — qualsiasi errore di scrittura va mostrato
@@ -935,6 +973,7 @@ class ProjectWidget(QWidget):
         """Allinea lo stato dopo un salvataggio riuscito (INV2: badge ↔ modifiche)."""
         self.workspace.mark_saved()
         self.project.modified = False
+        self._unsaved_result = False
         self.status_text.emit(f"{label}: {Path(path).name}")
         self.modified_changed.emit(False)
         self.result.set_modified_badge(False)
@@ -1002,6 +1041,8 @@ class ProjectWidget(QWidget):
         self._source_path  = ""
         self.project = SubtitleProject()
         self._editor_loaded = False
+        self._unsaved_result = False
+        self._video_language = ""
         # Svuota anche la timeline e azzera lo stato modificato: l'utente ha già
         # confermato lo scarto — senza questo can_close() richiederebbe una
         # seconda conferma per modifiche ormai scartate
@@ -1010,23 +1051,27 @@ class ProjectWidget(QWidget):
         self._set_caption_style("")
         self._refresh_project_info()
 
-    def confirm_discard_changes(self) -> bool:
+    def confirm_discard_changes(self, include_result: bool = True) -> bool:
         """
         Punto UNICO di conferma prima di sostituire/scartare il contenuto dell'editor.
 
-        Se l'editor non ha modifiche non salvate ritorna True senza chiedere.
+        Se l'editor non ha modifiche non salvate (e, con ``include_result``, non c'è un
+        risultato di trascrizione o traduzione mai salvato) ritorna True senza chiedere.
         Altrimenti chiede Salva / Non salvare / Annulla:
           - Salva       → salva il progetto .v2srt; True solo se il salvataggio riesce
           - Non salvare → True (le modifiche verranno scartate dal chiamante)
           - Annulla     → False (il chiamante non deve toccare l'editor)
         """
-        if not self.workspace.is_modified():
+        modified = self.workspace.is_modified()
+        unsaved = include_result and self._unsaved_result and bool(self._segments_raw)
+        if not modified and not unsaved:
             return True
-        n = len(self.workspace.get_subtitles())
+        n = len(self.workspace.get_subtitles() or self._segments_raw)
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
         box.setWindowTitle("Modifiche non salvate")
-        box.setText("L'editor contiene modifiche non salvate.")
+        box.setText("L'editor contiene modifiche non salvate." if modified
+                    else "Il risultato non è ancora stato salvato.")
         box.setInformativeText(
             f"{n} sottotitoli. Vuoi salvare il progetto prima di continuare?"
         )
@@ -1042,7 +1087,7 @@ class ProjectWidget(QWidget):
         ans = box.exec()
         if ans == QMessageBox.Save:
             self.save_v2srt()
-            return not self.workspace.is_modified()
+            return not self.workspace.is_modified() and not (unsaved and self._unsaved_result)
         return ans == QMessageBox.Discard
 
     def can_close(self) -> bool:
