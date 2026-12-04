@@ -873,6 +873,8 @@ class ProjectWidget(QWidget):
                 self, "Errore salvataggio" if fmt.is_project else "Errore esportazione",
                 f"Impossibile salvare il file:\n{e}")
             return
+        if fmt.is_project:
+            self._add_to_recent(path)       # File → Apri recenti, senza doverlo riaprire
         self._mark_exported(path, "Progetto salvato" if fmt.is_project else "Esportato")
 
     # ── Video con i sottotitoli impressi ───────────────────────────────────────

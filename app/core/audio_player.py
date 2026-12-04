@@ -136,7 +136,7 @@ class AudioPlayer(QObject):
             if duration > 0:
                 ms = min(ms, duration)
             self._pending_seek = None
-            self._player.setPosition(ms)
+            self._set_position(ms)
         else:
             self._pending_seek = ms
         self.seeked.emit(ms)
@@ -228,7 +228,7 @@ class AudioPlayer(QObject):
             self._is_ready = True
             if self._pending_seek is not None:
                 pending, self._pending_seek = self._pending_seek, None
-                self._player.setPosition(pending)
+                self._set_position(pending)
             self.source_ready.emit()
             self.duration_changed.emit(self._player.duration())
         elif status == QMediaPlayer.EndOfMedia:
@@ -241,6 +241,15 @@ class AudioPlayer(QObject):
     def _on_error(self, error: QMediaPlayer.Error, error_string: str):
         if error != QMediaPlayer.NoError:
             self.error_occurred.emit(error_string)
+
+    def _set_position(self, ms: int) -> None:
+        """Sposta il media. Col player fermo (appena aperto, dopo Stop o a fine video) il
+        backend non decodifica il fotogramma e il monitor resterebbe nero: dopo lo
+        spostamento si passa in pausa, che lo mostra senza far partire la riproduzione
+        (prima no: la pausa annuncerebbe la posizione vecchia e sposterebbe la selezione)."""
+        self._player.setPosition(ms)
+        if self._player.playbackState() == QMediaPlayer.StoppedState:
+            self._player.pause()
 
     def _emit_position(self):
         self.position_changed.emit(self._player.position())

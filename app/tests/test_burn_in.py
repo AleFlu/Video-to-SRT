@@ -228,6 +228,22 @@ def test_encoders_prefer_mac_hardware_at_the_source_bitrate(monkeypatch):
     assert all("-pix_fmt" in e and e[e.index("-pix_fmt") + 1] == "yuv420p" for e in encs)
 
 
+def test_small_video_minimum_bitrate_follows_its_size(monkeypatch):
+    """Bug: minimo fisso di 4000 kbps anche per un video a 360p da 280 kbps: il video con i
+    sottotitoli pesava 14 volte l'originale (71 MB invece di 4,9)."""
+    listing = " V....D h264_videotoolbox    VideoToolbox H.264 Encoder (codec h264)\n"
+    monkeypatch.setattr(b.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
+
+    def kbps(w, h, source):
+        return b.video_encoders("ffmpeg", b.VideoInfo(w, h, 10.0, True, source))[0][3]
+
+    assert kbps(640, 360, 284) == "444k"       # minimo in proporzione ai pixel
+    assert kbps(1080, 1920, 3000) == "4000k"   # Full HD: il minimo di sempre
+    assert kbps(3840, 2160, 5000) == "5000k"   # 4K: il minimo non sale oltre
+    assert kbps(160, 90, 50) == "300k"         # minuscolo: mai sotto un minimo assoluto
+
+
 def test_hevc_source_to_h264_gets_more_bitrate(monkeypatch):
     listing = " V....D h264_videotoolbox    VideoToolbox H.264 Encoder (codec h264)\n"
     monkeypatch.setattr(b.subprocess, "run",

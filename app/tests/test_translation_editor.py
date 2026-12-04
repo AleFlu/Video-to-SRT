@@ -216,3 +216,27 @@ def test_translate_from_editor_releases_whisper_first(project, monkeypatch):
     project.run_all()
     assert released == [True]
     assert _FakeTranslation.started
+
+
+def test_main_menu_translate_follows_the_active_project(app):
+    """Bug: "Traduci in italiano…" del menu Modifica restava anche nei progetti già
+    tradotti (si nascondeva solo l'azione dell'editor) e il clic non faceva nulla."""
+    from ui.main_window import MainWindow
+    win = MainWindow(ffmpeg_ok=True, model_ok=True)
+    try:
+        tl = win._active().timeline
+        tl.load_subtitles([Subtitle(0, 1, "Hi.")])
+        assert win.act_translate.isVisible()
+        tl.load_subtitles([translated(Subtitle(0, 1, "Hi."), "Ciao.")])
+        assert not win.act_translate.isVisible()
+        win._new_project()                       # progetto vuoto: niente da tradurre
+        assert not win.act_translate.isVisible()
+        win.proj_tab_bar.select_tab(0)           # di nuovo il progetto tradotto
+        assert not win.act_translate.isVisible()
+        tl.load_subtitles([Subtitle(0, 1, "Hi.")])
+        assert win.act_translate.isVisible()
+    finally:
+        for pw in win._projects:
+            pw.teardown()
+            pw._export_panel.close()
+        win.deleteLater()

@@ -29,7 +29,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDir, QSettings, QSize, Qt
+from PySide6.QtCore import QDir, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QUndoGroup
 from PySide6.QtWidgets import (
     QMainWindow, QStackedWidget, QStatusBar, QLabel, QMessageBox, QWidget, QVBoxLayout,
@@ -254,6 +254,7 @@ class MainWindow(QMainWindow):
         n = self._project_counter
         pw = ProjectWidget(n, self._ffmpeg_ok, self._model_ok, parent=self)
         pw.home.min_height_changed.connect(self._fit_min_height)
+        pw.timeline.act_translate.visibleChanged.connect(self._sync_translate_action)
 
         # Connetti segnali del progetto
         self._projects.append(pw)
@@ -562,6 +563,13 @@ class MainWindow(QMainWindow):
         """I menu sono statici: basta puntare il gruppo undo allo stack del progetto attivo."""
         active = self._active()
         self._undo_group.setActiveStack(active.timeline.undo_stack if active else None)
+        self._sync_translate_action()
+
+    def _sync_translate_action(self):
+        """"Traduci in italiano…" solo dove l'editor la offre (sottotitoli non tradotti)."""
+        active = self._active()
+        self.act_translate.setVisible(
+            active is not None and active.timeline.act_translate.isVisible())
 
     # ── Status bar ─────────────────────────────────────────────────────────────
 
@@ -741,8 +749,9 @@ class MainWindow(QMainWindow):
         self._menu_recent.clear()
         s = QSettings("VideoSRT", "v2")
         recent: list[str] = [str(p) for p in read_list(s, _SETTINGS_RECENT)]
-        # Esclude i file nel frattempo cancellati o spostati
-        existing = [p for p in recent if Path(p).exists()]
+        # Esclude i file nel frattempo cancellati o spostati e le voci vuote ("" sarebbe la
+        # cartella corrente, che esiste: compariva come "—  .")
+        existing = [p for p in recent if p and Path(p).is_file()]
         if existing != recent:
             s.setValue(_SETTINGS_RECENT, existing)
         recent = existing
@@ -851,9 +860,17 @@ class MainWindow(QMainWindow):
             self.setMinimumSize(min(900, width), min(600, height))
         self.resize(width, height)
 
+    def _frame_height(self) -> int:
+        """Altezza della cornice (barra del titolo): nota solo con la finestra mostrata."""
+        return max(0, self.frameGeometry().height() - self.geometry().height())
+
     def _available_height(self) -> int:
+        """Altezza libera per il contenuto: schermo senza barra dei menu e Dock, meno la
+        barra del titolo (senza, il fondo della finestra finiva sotto il Dock)."""
         screen = self.screen() or QApplication.primaryScreen()
-        return screen.availableGeometry().height() if screen is not None else 0
+        if screen is None:
+            return 0
+        return screen.availableGeometry().height() - self._frame_height()
 
     def _fit_min_height(self):
         """Altezza minima = quella che serve alla Home: le impostazioni di trascrizione non
@@ -868,10 +885,33 @@ class MainWindow(QMainWindow):
         for h in homes:
             h.set_scroll_fallback(fallback)
         needed = min(full, avail) if fallback else full
-        if needed > self.minimumHeight():
+        if fallback or needed > self.minimumHeight():
             self.setMinimumHeight(needed)
+        if self.isFullScreen() or self.isMaximized():
+            return                      # lo spazio lo decide il sistema
         if self.height() < needed:
             self.resize(self.width(), needed)
+        elif 0 < avail < self.height():
+            self.resize(self.width(), avail)
+        self._keep_on_screen()
+
+    def _keep_on_screen(self):
+        """Riporta la finestra, barra del titolo compresa, dentro lo spazio libero dello
+        schermo (geometria salvata su uno schermo più alto o col Dock nascosto)."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if not self.isVisible() or screen is None:
+            return
+        avail = screen.availableGeometry()
+        geom = self.geometry()
+        top = min(geom.top(), avail.bottom() + 1 - geom.height())
+        top = max(top, avail.top() + self._frame_height())
+        if top != geom.top():
+            self.move(self.x(), self.y() + top - geom.top())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        # la cornice si conosce solo ora: altezze rifatte senza la barra del titolo
+        QTimer.singleShot(0, self._fit_min_height)
 
     def _restore_geometry(self):
         geom = QSettings("VideoSRT", "v2").value(_SETTINGS_GEOM)

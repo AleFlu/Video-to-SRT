@@ -700,6 +700,48 @@ def test_recent_menu_survives_single_string(app):
     win.deleteLater()
 
 
+def test_recent_menu_skips_empty_entries(app):
+    """Bug: una voce vuota nei recenti compariva come "—  ." (per Python il percorso
+    vuoto è la cartella corrente, che esiste) e add_recent la conservava."""
+    from ui.main_window import MainWindow
+    from ui.prefs import add_recent
+    win = MainWindow(ffmpeg_ok=True, model_ok=True)
+    existing = str(Path(__file__))
+    _FakeSettings.store["recent_files"] = [existing, "", str(Path(__file__).parent)]
+    win._populate_recent_menu()
+    data = [a.data() for a in win._menu_recent.actions() if a.data()]
+    assert data == [existing]                  # né la voce vuota né una cartella
+    assert _FakeSettings.store["recent_files"] == [existing]
+    _FakeSettings.store["recent_files"] = ["", "/a.mp4"]
+    add_recent(_FakeSettings(), "/b.mp4")
+    assert _FakeSettings.store["recent_files"] == ["/b.mp4", "/a.mp4"]
+    for pw in win._projects:
+        pw.teardown()
+    win.deleteLater()
+
+
+def test_saved_project_goes_into_the_recents(app, tmp_path, monkeypatch):
+    """Bug: un progetto salvato entrava nei recenti solo riaprendolo."""
+    from PySide6.QtWidgets import QFileDialog
+    from core.subtitle_model import Subtitle
+    from ui.project_widget import ProjectWidget
+    pw = ProjectWidget(1, ffmpeg_ok=True, model_ok=True)
+    pw.workspace.timeline.load_subtitles([Subtitle(0.0, 1.0, "Ciao.")])
+    target = tmp_path / "salvato.v2srt"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (str(target), "")))
+    pw.save_v2srt()
+    assert target.exists()
+    assert _FakeSettings.store["recent_files"][0] == str(target)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (str(tmp_path / "x.srt"), "")))
+    pw._save_as(pw.workspace.get_subtitles(), ".srt")    # un'esportazione no
+    assert _FakeSettings.store["recent_files"] == [str(target)]
+    pw.teardown()
+    pw._export_panel.close()
+    pw.deleteLater()
+
+
 # ── Autosave per processo ────────────────────────────────────────────────────
 
 def test_autosave_name_is_per_process(app, _isolate):

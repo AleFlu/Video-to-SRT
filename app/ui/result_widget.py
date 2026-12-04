@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 import platform_support
+from core.subtitle_table_model import format_timestamp
 from ui import icons, theme
 from ui.widgets import ElidedLabel
 
@@ -32,10 +33,8 @@ _ROW_H = 36
 
 
 def _fmt_ts(s: float) -> str:
-    m = int(s) // 60
-    sec = int(s) % 60
-    ms = int((s - int(s)) * 1000)
-    return f"{m:02d}:{sec:02d}.{ms:03d}"
+    """Stesso formato (e arrotondamento) dei tempi nell'editor."""
+    return format_timestamp(s)
 
 
 # ── Modello anteprima ─────────────────────────────────────────────────────────

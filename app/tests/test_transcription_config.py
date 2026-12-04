@@ -865,6 +865,48 @@ def test_home_settings_scroll_only_on_a_screen_too_short(window, qapp):
     assert not home.scroll_fallback()
 
 
+def test_available_height_leaves_room_for_the_title_bar(window, qapp):
+    """Bug: altezza minima = altezza libera dello schermo, ma la barra del titolo si
+    aggiungeva sopra: con il Dock visibile il fondo della finestra (barra di stato)
+    finiva sotto il Dock."""
+    window._frame_height = lambda: 32
+    screen = window.screen() or qapp.primaryScreen()
+    assert window._available_height() == screen.availableGeometry().height() - 32
+
+
+def test_min_height_follows_a_shorter_screen(window, qapp):
+    window._available_height = lambda: 520
+    window._fit_min_height()
+    assert window.minimumHeight() == 520
+    window._available_height = lambda: 480      # schermo più basso (o cornice nota dopo)
+    window._fit_min_height()
+    assert window.minimumHeight() == 480
+
+
+def test_a_window_taller_than_the_screen_is_brought_back_inside(window, qapp):
+    """Geometria salvata (o altezza minima di prima) più alta dello schermo: la finestra
+    torna dentro lo spazio libero, cornice compresa."""
+    window.show()
+    window.resize(window.width(), 790)
+    qapp.processEvents()
+    window._frame_height = lambda: 32
+    window._fit_min_height()
+    qapp.processEvents()
+    avail = (window.screen() or qapp.primaryScreen()).availableGeometry()
+    assert window.height() + 32 <= avail.height()
+    assert window.geometry().top() - 32 >= avail.top()
+
+
+def test_full_screen_is_not_shrunk_to_the_free_space(window, qapp):
+    window.showFullScreen()
+    qapp.processEvents()
+    before = window.height()
+    window._available_height = lambda: 480
+    window._fit_min_height()
+    assert window.height() == before
+    window.showNormal()
+
+
 def test_home_border_between_source_and_settings_is_draggable_within_limits(window, qapp):
     from ui.home_widget import (
         HomeWidget, QSettings, SETTINGS_MAX_W, SETTINGS_MIN_W, SOURCE_MIN_W,

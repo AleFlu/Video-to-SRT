@@ -226,7 +226,11 @@ def write_overlay_sequence(cues: Sequence[Cue], info: VideoInfo, folder: Path,
 
 # ── Comando ffmpeg ───────────────────────────────────────────────────────────
 
+# Minimo per un Full HD (sotto, l'encoder hardware perde dettaglio); per i video più piccoli
+# scende in proporzione ai pixel (un 360p non ha bisogno di 4 Mbps), mai sotto _ABS_MIN_KBPS
 _HW_MIN_KBPS = 4000
+_FULL_HD_PIXELS = 1920 * 1080
+_ABS_MIN_KBPS = 300
 _HW_MAX_KBPS = 80000
 # L'H.264 ha bisogno di circa una volta e mezza il bitrate di HEVC, VP9 e AV1 per la
 # stessa qualità
@@ -240,7 +244,9 @@ def _kbps(info: VideoInfo, codec: str) -> int:
     kbps = info.bitrate_kbps or 10000
     if codec == "h264" and info.video_codec in _EFFICIENT_CODECS:
         kbps = int(kbps * _H264_FROM_EFFICIENT)
-    return min(_HW_MAX_KBPS, max(_HW_MIN_KBPS, kbps))
+    pixels = max(1, info.width * info.height)
+    floor = max(_ABS_MIN_KBPS, min(_HW_MIN_KBPS, round(_HW_MIN_KBPS * pixels / _FULL_HD_PIXELS)))
+    return min(_HW_MAX_KBPS, max(floor, kbps))
 
 
 def video_encoders(ffmpeg: str, info: VideoInfo) -> List[List[str]]:

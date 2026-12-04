@@ -137,7 +137,8 @@ nella corsia vuota o doppio clic lì = sottotitolo nuovo dentro quella pausa (2 
 clic), selezionato con il cursore nel testo dell'Inspector (`create_subtitle`).
 
 Home: le impostazioni di trascrizione non scorrono; la finestra non scende sotto l'altezza che
-servono (`MainWindow._fit_min_height`). Solo su uno schermo più basso di così diventano
+servono (`MainWindow._fit_min_height`; lo spazio libero è senza barra del titolo, e la finestra
+torna dentro lo schermo sopra il Dock). Solo su uno schermo più basso di così diventano
 scorrevoli come ultima risorsa (`HomeWidget.set_scroll_fallback`), invece di schiacciarsi. Il bordo tra Sorgente e Impostazioni si trascina
 (impostazioni 380–600 px, sorgente almeno 440 px; larghezza in `home/settings_width`); con la
 colonna stretta i formati della zona di rilascio vanno a capo per gruppi.
@@ -152,6 +153,9 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
 - **Seek in pausa**: `AudioPlayer.seek` emette subito `seeked` e poi `position_changed` (in pausa
   il backend non notifica; prima del caricamento il seek resta in sospeso). `seeked` sposta la
   selezione della tabella anche dove il follow della riproduzione (`_follow_blocked`) è sospeso.
+  Col player fermo (appena aperto, dopo Stop, a fine video) Qt non decodifica il fotogramma:
+  `_set_position` sposta e poi mette in pausa (prima no: la pausa annuncerebbe la posizione
+  vecchia e sposterebbe la selezione).
 - **Uscita audio**: `QAudioOutput` resta sul dispositivo che era di sistema quando è stato creato.
   `AudioPlayer` segue `QMediaDevices.audioOutputsChanged` e ricontrolla a ogni `play()` (cuffie
   Bluetooth collegate dopo l'apertura del progetto: in cuffia non si sentiva nulla).
@@ -269,7 +273,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   si perdeva una frase (matteo con "moda lenta" nel glossario).
 - **Video con sottotitoli** (`core.burn_in`): i sottotitoli sono PNG trasparenti disegnati con Qt e
   sovrapposti da ffmpeg (`overlay` + concat demuxer), perché l'ffmpeg di Homebrew non ha libass né
-  freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente,
+  freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente
+  (minimo 4000 kbps in Full HD, in proporzione ai pixel sotto, mai sotto 300),
   poi libx264 `veryfast`, `h264_mf`, `mpeg4`: se uno fallisce si prova il successivo.
   Un video HDR (HLG dell'iPhone, PQ) resta HDR: prima HEVC a 10 bit (`hevc_videotoolbox`,
   `libx265`) e sottotitoli abbassati al bianco di riferimento; i colori dichiarati della

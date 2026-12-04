@@ -36,7 +36,7 @@ MAX_RECENT = 10
 
 def add_recent(settings, path: str, key: str = RECENT_KEY, limit: int = MAX_RECENT) -> list:
     """Mette `path` in cima alla lista dei recenti (unica per menu File e Home)."""
-    recent = [str(p) for p in read_list(settings, key) if str(p) != path]
+    recent = [str(p) for p in read_list(settings, key) if str(p) and str(p) != path]
     recent.insert(0, path)
     recent = recent[:limit]
     settings.setValue(key, recent)
