@@ -254,6 +254,16 @@ def _is_weak_end(token: str) -> bool:
     return _core(t) in _WEAK_END_WORDS
 
 
+def end_quality(token: str) -> int:
+    """Quanto è brutto finire un sottotitolo con ``token``: 0 bene, 1 sconsigliato
+    (ausiliare, possessivo, subordinante: "è / stato"), 2 da evitare (articolo,
+    preposizione, congiunzione: "torna a / casa"). Per chi taglia un testo fuori da
+    ``segment`` (``core.translation_reflow.split_like``)."""
+    if _is_dangling(token):
+        return 2
+    return 1 if _is_weak_end(token) else 0
+
+
 def _is_locked(last: str, first: str, before: str = "") -> bool:
     """True se ``last`` + ``first`` non vanno separati: locuzioni ("così come",
     "tutti i") e numeri. Un numero va con il nome proprio che lo precede ("AirPods Pro 3",

@@ -28,6 +28,7 @@ the first setup the app works offline.
 **Translate into Italian** *(optional, Apple Silicon out of the box)*
 - English, Spanish, French or German video → Italian subtitles, with Google's **Gemma 4** running locally through llama.cpp
 - Same timing as the original; in reels the whole sentence is translated, then split again to fit
+- In films a sentence split across two subtitles is translated as a whole, then put back in the same two subtitles
 - Lines that would be too fast to read are shortened
 - Interrupted? The part already translated is kept and reused the next time
 - The editor can show the original next to the translation, and you can export Italian, the original, or both

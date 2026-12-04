@@ -321,3 +321,43 @@ Q4_0, M1 8 GB:
   secondo lo stato del Mac.
 - chrF più alto della fase 0 (51,59 contro 48,98): stesso prompt, ma ora i dialoghi si
   traducono riga per riga e la condensazione a blocchi tocca solo le righe oltre il 10 %.
+
+## Ricerca del 4 dicembre: velocità e qualità
+
+Scena di Pulp Fiction (50 sottotitoli, film) e 4 clip FLEURS, M1 8 GB, Gemma 4 E4B Q4_0.
+Il codice dell'app è stato chiamato da uno script che misura ogni richiesta al modello.
+
+**Velocità.**
+- **Partenza:** 3,0 s per sottotitolo, come nell'app (3,2 col caricamento).
+- **Dove va il tempo:** l'88 % è generazione, a 6–10 token/s; la lettura del prompt è il 12 %.
+- **Causa:** la RAM. Il modello (~5 GB, letto dal file) non sta in 8 GB insieme a Chrome e alle altre app, e macOS lo rilegge dal disco.
+  - Con 9–12 GB riletti durante una traduzione: 3,1–3,7 s per sottotitolo.
+  - Con ~2 GB: 2,2–2,5 s.
+  - Liberare il disco (da 1,3 a 35 GB) non è bastato: lo swap resta sui 4 GB.
+- **Flash attention:** in 4 coppie di prove fatte nello stesso momento ha sempre vinto, in media del 12 % circa, con testo identico parola per parola. Ora è accesa.
+- **L'1,7 s della fase 0** era il caso migliore, a macchina scarica.
+
+**Qualità.**
+- **Errori peggiori:** nascono dove una frase è spezzata tra due sottotitoli: "Io e Vincent / avremmo bastato", "Non c'è niente che / Mi farà dimenticare".
+- **Rimedi provati e scartati:**
+  - due regole in più nel prompt: spostano gli errori ("Por Dio", "il neri morto");
+  - un secondo passaggio di revisione: corregge 1 riga su 50 e costa il 38 % di tempo.
+- **Limite di lettura:**
+  - 24 righe inglesi su 50 superano già i 20 caratteri/s;
+  - con il 10 % di tolleranza 6 righe italiane restavano segnate dall'editor senza essere mai accorciate.
+- **Adottato:**
+  - ogni riga oltre il limite si accorcia;
+  - nei film la frase spezzata si traduce intera e torna negli stessi sottotitoli (`split_like`), coi loro tempi, con i tagli in proporzione e mai dopo un articolo o una preposizione.
+
+| Misura (Pulp Fiction) | Prima | Dopo |
+|---|---|---|
+| s per sottotitolo | 3,0 | 2,18 |
+| righe oltre 20 caratteri/s | 10 | 7 |
+| "Io e Vincent / …" | "avremmo bastato" | "saremmo stati soddisfatti" |
+| "There's nothing that / …" | "Mi farà dimenticare che amo mia moglie?" | "Non c'è nulla / che mi faccia dimenticare che amo mia moglie, vero?" |
+
+- **Su FLEURS (parlato letto, 4 clip):**
+  - chrF 48,18 contro 49,17 (−1): la frase intera viene accorciata un po' di più;
+  - l'italiano nei punti di taglio è più corretto (niente "Il Internet", "indipendent", minuscole a inizio sottotitolo);
+  - più veloce: 2,47 s per sottotitolo.
+- **Rapporto completo e script:** nella cartella note delle sessioni (`ricerca-traduzione.md`).

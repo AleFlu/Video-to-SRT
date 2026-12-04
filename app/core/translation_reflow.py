@@ -1,5 +1,6 @@
 """
-translation_reflow.py — Reel e Dinamico tradotti: frasi intere, ridivise nei loro tempi.
+translation_reflow.py — Frasi intere tradotte e ridivise: reel, Dinamico e frasi spezzate
+dei film.
 
 Nei reel i sottotitoli sono pezzi di frase (una riga, 2–3 parole nel Dinamico) e la
 traduzione pezzo per pezzo non regge l'ordine delle parole di un'altra lingua. Si
@@ -7,20 +8,31 @@ raggruppano quindi i sottotitoli consecutivi in frasi (``group_sentences``), si 
 frase intera e la si ridivide con le regole di impaginazione dentro l'intervallo della
 frase (``reflow``). I tempi delle parole tradotte non si conoscono: si stimano in
 proporzione ai caratteri.
+
+Nei film una frase spezzata su più sottotitoli si traduce intera allo stesso modo (tradotte
+a metà, soggetto e verbo non si parlano: "Io e Vincent / avremmo bastato"), ma torna negli
+stessi sottotitoli, con i loro tempi, tagliata nella stessa proporzione (``split_like``).
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
-from core.subtitle_layout import LayoutRules, Word, segment, time_subtitles, wrap_lines
+from core.subtitle_layout import (LayoutRules, Word, end_quality, segment, time_subtitles,
+                                  wrap_lines)
 from core.subtitle_model import Subtitle, translated
 
 MAX_SENTENCE_CUES = 6
 MAX_SENTENCE_CHARS = 200
 SENTENCE_PAUSE_S = 0.7
+# Film: quanto (in frazione della frase) un taglio si sposta per cadere su una virgola o
+# un punto invece che a metà di un'espressione
+PUNCT_PULL = 0.12
+# …e quanto costa finire un pezzo su una parola sconsigliata o da evitare
+# (``subtitle_layout.end_quality``: "è / stato", "torna a / casa")
+END_PENALTY = (0.0, 0.08, 0.3)
 
 # Fine frase: . ! ? … anche seguiti da virgolette o parentesi di chiusura
 _SENTENCE_END = re.compile(r"[.!?…][\"'”»)\]]*\s*$")
@@ -53,6 +65,45 @@ def group_sentences(subs: Sequence[Subtitle]) -> List[Tuple[int, int]]:
             groups.append((start, i + 1))
             start, chars = i + 1, 0
     return groups
+
+
+def split_like(sources: Sequence[str], text: str) -> Optional[List[str]]:
+    """Il testo tradotto di una frase diviso in tanti pezzi quanti gli originali
+    ``sources``, con i tagli nella stessa proporzione di caratteri (film: ogni sottotitolo
+    tiene i suoi tempi). Un taglio si sposta volentieri su un segno di punteggiatura
+    vicino (fino a ``PUNCT_PULL`` della lunghezza) e lontano da un articolo o una
+    preposizione in fondo al pezzo. Nessun pezzo resta vuoto; None se le parole sono meno
+    dei pezzi."""
+    words = text.split()
+    n = len(sources)
+    if n <= 1:
+        return [" ".join(words)] if n == 1 else []
+    if len(words) < n:
+        return None
+    lengths = [max(1, len(_flat(s))) for s in sources]
+    total_src = sum(lengths)
+    # fine (in caratteri) di ogni parola del testo tradotto
+    ends: List[int] = []
+    pos = 0
+    for w in words:
+        pos += len(w) + (1 if ends else 0)
+        ends.append(pos)
+    total = ends[-1]
+    cuts: List[int] = []            # numero di parole prima di ogni taglio
+    for k in range(1, n):
+        target = total * sum(lengths[:k]) / total_src
+        lo, hi = (cuts[-1] if cuts else 0) + 1, len(words) - (n - k)
+        best, best_cost = lo, None
+        for b in range(lo, hi + 1):
+            cost = abs(ends[b - 1] - target) / total
+            if _SENTENCE_END.search(words[b - 1]) or words[b - 1][-1] in ",;:":
+                cost -= PUNCT_PULL
+            cost += END_PENALTY[end_quality(words[b - 1])]
+            if best_cost is None or cost < best_cost:
+                best, best_cost = b, cost
+        cuts.append(best)
+    bounds = [0, *cuts, len(words)]
+    return [" ".join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
 
 
 def _synthetic_words(text: str, start: float, end: float) -> List[Word]:

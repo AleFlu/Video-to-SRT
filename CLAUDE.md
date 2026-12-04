@@ -209,7 +209,9 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   migliore già scaricato che ci sta, `current_key`; nei test la memoria è fissa a 8 GB),
   da Hugging Face, scaricato una volta dopo la domanda all'avvio, oppure un `.gguf` scelto a mano in
   `translation/model_path`) via llama-cpp-python (`core.translator.LlamaTranslator`, turni
-  `<|turn>user … <turn|>`: `gemma4_turn`). Flusso: Avvia → trascrizione → (`language` del
+  `<|turn>user … <turn|>`: `gemma4_turn`; flash attention accesa: ~12 % più veloce a testo
+  identico). Su 8 GB la velocità dipende dalla RAM libera: il modello (~5 GB, letto dal
+  file) con altre app aperte viene riletto dal disco, da 2,2 a 3,7 s per sottotitolo. Flusso: Avvia → trascrizione → (`language` del
   worker, `needs_translation`) → autosave subito → `TranslationWorker`, che parte quando nessun
   altro progetto lavora (coda in `ui.progress_widget._Activity`: una traduzione aspetta ogni
   altro lavoro, una trascrizione aspetta solo le traduzioni; `engine.release_model()` al
@@ -227,9 +229,12 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   avvisi che contano vanno sullo schermo, non solo nella barra di stato). Un risultato mai
   salvato come progetto conta come lavoro non salvato (`_unsaved_result`): chiudere o avviare un altro
   video nel progetto chiede Salva / Non salvare, e un nuovo Avvia svuota l'editor. Prompt "via di mezzo" e blocchi da 25
-  (`core.translation`); film sottotitolo per sottotitolo, reel e Dinamico frase intera
-  ridivisa nell'intervallo della frase (`core.translation_reflow`) con punteggiatura
-  leggera. La velocità (`translation_speed`) si impara solo se il modello ha tradotto almeno
+  (`core.translation`); film sottotitolo per sottotitolo, ma una frase spezzata su più
+  sottotitoli si traduce intera e torna negli stessi sottotitoli coi loro tempi, tagliata in
+  proporzione (`translation_reflow.split_like`; dialoghi e sottotitoli vuoti mai uniti);
+  reel e Dinamico frase intera ridivisa nell'intervallo della frase (`reflow`) con
+  punteggiatura leggera. Si accorcia ogni riga oltre il limite (`CONDENSE_TOLERANCE` 1,0,
+  come l'editor). La velocità (`translation_speed`) si impara solo se il modello ha tradotto almeno
   metà dei sottotitoli (il resto in cache). Cache delle righe tradotte in `app_cache_dir()/translations` (30 giorni), con
   chiave che comprende lingua d'origine, glossario e `PROMPT_VERSION` (`cache_context`).
   Righe vuote o rifiuti del modello (`is_unusable`) non vanno in cache: si richiedono una

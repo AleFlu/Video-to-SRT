@@ -34,15 +34,17 @@ LANGUAGE_NAMES: Dict[str, str] = {
 }
 
 # Versione delle istruzioni: cambiandole, le traduzioni in cache fatte con quelle vecchie
-# non si riusano (core.translate_project.cache_context)
-PROMPT_VERSION = 2
+# non si riusano (core.translate_project.cache_context). 3: si accorcia ogni riga oltre il
+# limite e nei film le frasi spezzate si traducono intere
+PROMPT_VERSION = 3
 
 # Righe già tradotte passate come contesto a ogni blocco
 CONTEXT_LINES = 10
 
-# Si accorciano solo le righe oltre il limite di più del 10 % (fase 0: circa il 40 % delle
-# righe chiedeva una condensazione, gran parte per pochi caratteri)
-CONDENSE_TOLERANCE = 1.10
+# Si accorcia ogni riga oltre il limite: l'editor le segna tutte come errore (con il 10 % di
+# tolleranza 6 righe su 50 di un dialogo restavano segnate senza essere mai accorciate).
+# Le richieste sono comunque una per blocco
+CONDENSE_TOLERANCE = 1.0
 
 # Regole "via di mezzo" scelte dall'utente dopo la prova a orecchio (fase 0): senso dei
 # modi di dire, parolacce solo dove l'originale le ha e suonano naturali, "tu" tra amici
@@ -233,8 +235,8 @@ def translate_cues(texts: Sequence[str], budgets: Sequence[int],
                    on_lines: Optional[Callable[[int, List[str]], None]] = None,
                    ) -> Tuple[List[str], TranslationStats]:
     """Traduce ``texts`` a blocchi di ``block_size`` voci: una riga tradotta per
-    sottotitolo, nello stesso ordine. Le righe oltre il limite di più del 10 % si
-    accorciano con una sola richiesta per blocco. Dopo ogni blocco ``on_block(fatti,
+    sottotitolo, nello stesso ordine. Le righe oltre il limite si accorciano con una sola
+    richiesta per blocco. Dopo ogni blocco ``on_block(fatti,
     totale)``, in sottotitoli, e ``on_lines(primo, righe)`` con i sottotitoli completati
     da quel blocco (per salvarli subito); un dialogo a cavallo di due blocchi arriva con
     il secondo."""

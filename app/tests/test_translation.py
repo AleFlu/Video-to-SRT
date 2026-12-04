@@ -172,10 +172,20 @@ def test_condense_with_wrong_count_keeps_long_lines():
     assert lines == ["x" * 30, "y" * 30] and stats.over_budget == 2
 
 
-def test_line_within_tolerance_is_not_condensed():
-    lines, stats = translate_cues(["a"], [20], lambda p: "1. " + "x" * 22,
+def test_line_just_over_the_limit_is_condensed():
+    # l'editor segna come errore ogni riga oltre il limite: si accorcia anche di poco
+    def complete(prompt):
+        return "1. " + ("x" * 22 if prompt.startswith("Translate") else "y" * 20)
+
+    lines, stats = translate_cues(["a"], [20], complete, source_lang="en",
+                                  target_lang="it")
+    assert lines == ["y" * 20] and stats.condense_requests == 1 and stats.over_budget == 0
+
+
+def test_line_exactly_at_the_limit_is_not_condensed():
+    lines, stats = translate_cues(["a"], [20], lambda p: "1. " + "x" * 20,
                                   source_lang="en", target_lang="it")
-    assert lines == ["x" * 22] and stats.condense_requests == 0   # 22 ≤ 20 × 1,10
+    assert lines == ["x" * 20] and stats.condense_requests == 0
 
 
 def test_dialogue_goes_as_two_items_and_comes_back_as_dialogue():

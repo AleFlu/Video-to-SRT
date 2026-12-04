@@ -38,6 +38,33 @@ def test_film_keeps_every_cue_and_its_times():
         [(0, 1, "it:Hi.", "Hi."), (1.5, 3, "it:Bye.", "Bye.")]
 
 
+def test_film_translates_a_split_sentence_whole_and_keeps_its_cuts():
+    # "Me and Vincent / would have been satisfied": tradotte a metà, soggetto e verbo non
+    # si parlano ("Io e Vincent / avremmo bastato"). Si traduce la frase intera e la si
+    # rimette nei due sottotitoli, con i loro tempi e i loro originali
+    subs = [Subtitle(0, 1, "Me and Vincent"), Subtitle(1.1, 4, "would be happy, right?"),
+            Subtitle(5, 6, "Bye.")]
+    prompts = []
+    out = _run(subs, translator=FakeTranslator(lambda p: (prompts.append(p), echo(p))[1]))
+    assert "1. [max 78] Me and Vincent would be happy, right?" in prompts[0]
+    assert "2. [max 20] Bye." in prompts[0] and "3. [max" not in prompts[0]
+    assert [(s.start, s.end) for s in out] == [(0, 1), (1.1, 4), (5, 6)]
+    assert " ".join(s.text for s in out[:2]) == "it:Me and Vincent would be happy, right?"
+    assert all(s.text for s in out)
+    assert [s.source_text for s in out] == ["Me and Vincent", "would be happy, right?", "Bye."]
+
+
+def test_film_dialogue_is_never_joined_to_the_next_cue():
+    subs = [Subtitle(0, 1, "- Are you\n- Maybe"), Subtitle(1.1, 2, "there.")]
+    out = _run(subs)
+    assert [s.text for s in out] == ["- it:Are you\n- it:Maybe", "it:there."]
+
+
+def test_film_cues_after_a_long_pause_are_not_joined():
+    out = _run([Subtitle(0, 1, "So"), Subtitle(3, 4, "anyway.")])
+    assert [s.text for s in out] == ["it:So", "it:anyway."]
+
+
 def test_resume_asks_only_missing_units(tmp_path):
     cache = TranslationCache(tmp_path, "m", "it")
     subs = [Subtitle(0, 1, "Hi."), Subtitle(1.5, 3, "Bye.")]

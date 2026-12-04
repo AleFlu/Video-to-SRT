@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from core.subtitle_model import Subtitle
 from core.transcription_config import ReadabilityLimits
-from core.translation_reflow import group_sentences, reflow
+from core.translation_reflow import group_sentences, reflow, split_like
 
 REEL = ReadabilityLimits().with_format("reel").layout_rules()
 DYN = ReadabilityLimits().with_format("dinamico").layout_rules()
@@ -84,3 +84,39 @@ def test_reflow_of_an_already_translated_sentence_keeps_its_original_once():
 def replace_source(sub, text):
     from dataclasses import replace
     return replace(sub, source_text=text)
+
+
+# ── Film: una frase spezzata tradotta intera torna nei suoi sottotitoli ─────
+
+def test_split_like_cuts_where_the_original_was_cut():
+    pieces = split_like(["Me and Vincent", "would have been satisfied with some coffee, right?"],
+                        "Io e Vincent saremmo stati soddisfatti con un caffè, giusto?")
+    assert pieces == ["Io e Vincent", "saremmo stati soddisfatti con un caffè, giusto?"]
+
+
+def test_split_like_prefers_a_punctuation_mark_near_the_cut():
+    pieces = split_like(["aaaa aaaa aaaa aaaa", "bbbb bbbb bbbb bbbb"],
+                        "Sì, lo so bene. Ma adesso ascoltami tutto")
+    assert pieces == ["Sì, lo so bene.", "Ma adesso ascoltami tutto"]
+
+
+def test_split_like_never_leaves_a_piece_empty_and_loses_no_word():
+    text = "uno due tre quattro"
+    pieces = split_like(["a" * 50, "b", "c"], text)
+    assert len(pieces) == 3 and all(pieces) and " ".join(pieces) == text
+
+
+def test_split_like_gives_up_with_fewer_words_than_pieces():
+    assert split_like(["one", "two", "three"], "uno due") is None
+
+
+def test_split_like_never_ends_a_piece_on_an_article_or_preposition():
+    # misurato su Pulp Fiction: "…se Bonnie torna a / casa e trova un cadavere"
+    pieces = split_like(
+        ["Don't you fucking realize, man, that if Bonnie comes home and finds",
+         "a dead body in her house, I'm going to get divorced."],
+        "Non ti rendi conto, amico, che se Bonnie torna a casa e trova un cadavere, "
+        "mi divorzio.")
+    assert pieces[0].split()[-1] not in {"a", "di", "il", "un", "che", "e", "se"}
+    assert " ".join(pieces) == ("Non ti rendi conto, amico, che se Bonnie torna a casa e "
+                                "trova un cadavere, mi divorzio.")

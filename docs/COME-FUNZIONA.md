@@ -227,11 +227,14 @@ sequenceDiagram
 2. Whisper esce dalla memoria prima che entri Gemma: su 8 GB non ci stanno tutti e due.
 3. Le righe si mandano al modello **a blocchi di 25**, con un prompt che chiede una traduzione
    naturale e la lunghezza giusta per ogni riga.
-4. **Film**: sottotitolo per sottotitolo, tempi invariati.
+4. **Film**: sottotitolo per sottotitolo, tempi invariati. Una frase spezzata su più
+   sottotitoli si traduce intera ("Io e Vincent / saremmo stati soddisfatti", non "avremmo
+   bastato") e torna negli stessi sottotitoli, coi loro tempi, tagliata mai dopo un articolo
+   o una preposizione.
    **Reel e Dinamico**: la frase intera si traduce e si ridivide dentro il suo intervallo di
    tempo, con la punteggiatura leggera.
-5. Le righe tradotte che superano il limite di lettura si rimandano al modello per
-   **accorciarle**.
+5. Le righe tradotte che superano il limite di lettura, anche di poco, si rimandano al
+   modello per **accorciarle**.
 6. Ogni sottotitolo tradotto tiene l'**originale** (`source_text`): l'editor lo mostra con
    "Mostra originale", e l'esportazione può dare l'originale o le due lingue insieme.
 
@@ -257,7 +260,8 @@ un solo passo di annullamento.
 Su un Mac M1 con 8 GB servono **2–4 secondi per sottotitolo**. Quasi tutto il tempo va nel
 generare il testo. Il modello (~5 GB) viene letto dal file attraverso la memoria del sistema:
 se altre app pesanti sono aperte, macOS lo butta fuori e lo rilegge dal disco a ogni parola,
-e si passa da 2,2 a 3,7 secondi. L'app impara la velocità vera e la usa per le stime.
+e si passa da 2,2 a 3,7 secondi. La flash attention di llama.cpp è accesa: circa il 12 % più
+veloce, a testo identico. L'app impara la velocità vera e la usa per le stime.
 
 ---
 

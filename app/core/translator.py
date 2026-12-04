@@ -50,8 +50,10 @@ class LlamaTranslator:
         from llama_cpp import Llama
 
         logger.info("Carico il modello di traduzione %s", path)
+        # flash attention: su un M1 da 8 GB circa il 12 % più veloce a testo identico
+        # (docs/plans/traduzione-fase0-risultati.md, "Ricerca del 4 dicembre")
         self._llm: Optional[Any] = Llama(model_path=str(path), n_gpu_layers=-1,
-                                         n_ctx=N_CTX, verbose=False)
+                                         n_ctx=N_CTX, flash_attn=True, verbose=False)
         # Gemma 4 con i suoi turni scritti a mano (ragionamento spento); un altro .gguf
         # scelto dall'utente con il modello di chat che porta nel file
         metadata = getattr(self._llm, "metadata", None) or {}

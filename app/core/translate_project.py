@@ -1,7 +1,9 @@
 """
 translate_project.py — Traduzione dei sottotitoli di un progetto, indipendente dalla UI.
 
-- **Film**: un sottotitolo alla volta, con il suo limite di caratteri; tempi invariati.
+- **Film**: un sottotitolo alla volta, con il suo limite di caratteri; tempi invariati. Una
+  frase spezzata su più sottotitoli si traduce intera (con la somma dei limiti) e torna
+  negli stessi sottotitoli (``core.translation_reflow.split_like``).
 - **Reel e Dinamico**: i sottotitoli si raggruppano in frasi (``core.translation_reflow``),
   la frase si traduce intera con la somma dei limiti e si ridivide nei suoi tempi.
 
@@ -18,12 +20,12 @@ import threading
 from dataclasses import replace
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from core.subtitle_layout import light_punctuation
+from core.subtitle_layout import is_dialogue, light_punctuation
 from core.subtitle_model import Subtitle, translated
 from core.transcription_config import FORMAT_PRESETS, SOCIAL_FORMATS, ReadabilityLimits
 from core.translation import PROMPT_VERSION, char_budget, translate_cues
 from core.translation_cache import TranslationCache
-from core.translation_reflow import group_sentences, reflow
+from core.translation_reflow import group_sentences, reflow, split_like
 from core.translator import Translator, TranslationStopped
 
 logger = logging.getLogger(__name__)
@@ -61,12 +63,29 @@ def _source(sub: Subtitle) -> str:
     return sub.source_text or sub.text
 
 
+def _film_groups(subs: Sequence[Subtitle]) -> List[Tuple[int, int]]:
+    """Film: i sottotitoli completi da soli, le frasi spezzate su più sottotitoli insieme
+    (``group_sentences`` sull'originale). Un dialogo ("- a\\n- b") o un sottotitolo vuoto
+    resta sempre da solo."""
+    views = [replace(s, text=_source(s)) for s in subs]
+    groups: List[Tuple[int, int]] = []
+    for i, j in group_sentences(views):
+        if j - i > 1 and any(is_dialogue(v.text) or not v.text.strip()
+                             for v in views[i:j]):
+            groups.extend((k, k + 1) for k in range(i, j))
+        else:
+            groups.append((i, j))
+    return groups
+
+
 def _units(subs: Sequence[Subtitle], fmt: str, limits: ReadabilityLimits
            ) -> List[Tuple[int, int, str, int]]:
     """Le unità da tradurre: ``(i, j, testo, limite)`` sui sottotitoli ``subs[i:j]``."""
     if fmt not in SOCIAL_FORMATS:
-        return [(i, i + 1, _source(s), char_budget(s.duration, limits))
-                for i, s in enumerate(subs)]
+        return [(i, j, " ".join(" ".join(_source(s).split()) for s in subs[i:j])
+                 if j - i > 1 else _source(subs[i]),
+                 sum(char_budget(s.duration, limits) for s in subs[i:j]))
+                for i, j in _film_groups(subs)]
     # Nei reel si raggruppa sull'originale; un progetto già tradotto ha più pezzi con lo
     # stesso originale: si prende una volta sola
     views = [replace(s, text=_source(s)) for s in subs]
@@ -174,7 +193,17 @@ def translate_subtitles(subs: Sequence[Subtitle], translator: Translator, *,
     for (i, j, _, _), text in zip(units, results):
         text = text or ""
         if fmt not in SOCIAL_FORMATS:
-            out.append(translated(subs[i], text))
+            if j - i == 1:
+                out.append(translated(subs[i], text))
+                continue
+            # frase spezzata: torna negli stessi sottotitoli, ognuno coi suoi tempi e il
+            # suo originale; con meno parole che sottotitoli si ridivide come nei reel
+            pieces_text = split_like([_source(s) for s in subs[i:j]], text)
+            if pieces_text is not None:
+                out.extend(translated(s, t) for s, t in zip(subs[i:j], pieces_text))
+                continue
+            pieces = reflow(subs[i:j], text, rules) if text.strip() else []
+            out.extend(pieces or [translated(s, "") for s in subs[i:j]])
             continue
         pieces = reflow(subs[i:j], light_punctuation(text), rules) if text.strip() else []
         if not pieces:                       # frase vuota: i sottotitoli restano, vuoti

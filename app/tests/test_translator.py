@@ -27,8 +27,10 @@ class _FakeLlama:
     """llama_cpp.Llama finto: architettura data, registra le chiamate."""
     calls: list = []
     architecture = "gemma4"
+    init_kw: dict = {}
 
     def __init__(self, model_path, **kw):
+        _FakeLlama.init_kw = kw
         self.metadata = {"general.architecture": type(self).architecture}
 
     def create_completion(self, prompt, **kw):
@@ -57,6 +59,13 @@ def test_gemma4_uses_its_turns(monkeypatch):
     t = _llama(monkeypatch, "gemma4")
     assert t.complete("traduci") == "1. ciao"
     assert _FakeLlama.calls == [("completion", gemma4_turn("traduci"))]
+
+
+def test_model_loads_on_the_gpu_with_flash_attention(monkeypatch):
+    # misurato su M1 8 GB: circa il 12 % più veloce, testo identico parola per parola
+    _llama(monkeypatch, "gemma4")
+    assert _FakeLlama.init_kw["flash_attn"] is True
+    assert _FakeLlama.init_kw["n_gpu_layers"] == -1
 
 
 def test_another_gguf_uses_its_own_chat_template(monkeypatch):
