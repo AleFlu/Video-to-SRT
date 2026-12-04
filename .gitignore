@@ -44,7 +44,7 @@ autosave_*.v2srt
 *.log
 
 # Modelli Whisper scaricati localmente
-_build_model/
+_build_model
 models/
 
 # ffmpeg statico x86_64 per la build Intel (binario GPL, non ridistribuito)
@@ -54,4 +54,4 @@ packaging/macos/intel/bin/
 .ruff_cache/
 # ffmpeg statico per la build Windows (scaricato dalla CI o a mano, non ridistribuito)
 packaging/windows/ffmpeg.exe
-_build_speakers/
+_build_speakers

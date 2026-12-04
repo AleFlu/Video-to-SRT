@@ -1,87 +1,108 @@
 # Video → SRT
 
-Desktop app that transcribes **Italian** video and audio into `.srt` subtitles ready for
-editing, with a built-in editor to review them line by line. Everything runs **on your
-computer**: no file is uploaded anywhere and, after the first setup, the app works offline.
+A desktop app that turns video and audio into **Italian subtitles**, with an editor to review
+them line by line. It transcribes Italian speech and **translates** videos in English, Spanish,
+French or German into Italian. Then it exports an `.srt` file or an **MP4 with the subtitles
+burned in**, ready for reels.
+
+Everything runs **on your computer**: no file is uploaded anywhere, there is no account, and after
+the first setup the app works offline.
 
 ![Video → SRT: from file to transcription, editor and export](docs/media/demo.gif)
 
 <sub>Demo recorded with a synthetic voice; the transcription progress is sped up, everything else is the real app. The interface is in Italian.</sub>
 
-**Platforms:** macOS Apple Silicon · macOS Intel · Windows — see [Installation](#installation) and [`packaging/`](packaging/README.md).
+**Platforms:** macOS Apple Silicon · macOS Intel · Windows 10/11 ·
+**How it works, in detail (Italian):** [docs/COME-FUNZIONA.md](docs/COME-FUNZIONA.md)
 
 ---
 
-## Features
+## What it does
 
-**Transcription**
-- Whisper `large-v3` through [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with word-level timestamps
-- Noise reduction and a voice activity filter (VAD) that skips silence, so fewer invented sentences; speech the filter skipped by mistake is recovered
-- **Glossary** for English terms, brands and names (`iPhone`, `deploy`, `social media`…) without losing Italian punctuation
-- Subtitles laid out with professional readability rules: 42 characters per line, 2 lines, 17 characters per second, 0.83–7 s on screen, and line breaks that never leave an article or preposition at the end of a line
+**Transcribe**
+- Whisper (`large-v3` and lighter models) through [faster-whisper](https://github.com/SYSTRAN/faster-whisper), with the time of every word
+- The language is detected from the speech, not from the intro music; videos that mix languages work too
+- Noise reduction and a voice filter that skips silence, so Whisper invents fewer sentences; speech the filter skipped by mistake is recovered
+- **Glossary** for names, brands and English terms (`iPhone`, `deploy`, `social media`…)
 
-**Editor**
-- Editable table and an Inspector with millisecond timing; unlimited undo/redo
+**Translate into Italian** *(optional, Apple Silicon out of the box)*
+- English, Spanish, French or German video → Italian subtitles, with Google's **Gemma 4** running locally through llama.cpp
+- Same timing as the original; in reels the whole sentence is translated, then split again to fit
+- Lines that would be too fast to read are shortened
+- Interrupted? The part already translated is kept and reused the next time
+- The editor can show the original next to the translation, and you can export Italian, the original, or both
+
+**Who is speaking** *(optional)*
+- Recognises the different voices, starts a new subtitle when the speaker changes and writes two short lines as a dialogue (`- …` / `- …`)
+- Give each voice a name in the editor
+
+**Film or reel**
+- **Film**: up to 2 lines of 42 characters, full punctuation
+- **Reel**: one short line, no full stop at the end; **Dynamic**: 2–3 words at a time
+- Professional reading rules: characters per second, minimum and maximum time on screen, no article or preposition left at the end of a line
+
+**Edit**
+- Table and Inspector with millisecond timing; unlimited undo
 - Split, merge, delete, find and replace
-- Live checks: overlaps, subtitles that are too fast, too short or too long
-- Review aids: words Whisper was unsure about are highlighted (until you edit the line), and an Italian spell checker underlines typos, with suggestions and "Aggiungi al dizionario" on right-click
-- Video preview with subtitles on top, and an interactive waveform: click to seek, scroll wheel or two fingers to pan, ⌘ + wheel or pinch to zoom
-- Timing by hand, like in a video editor: drag a subtitle's edges on the waveform (or the whole block) with snapping to the playhead and the neighbours, drop a block on another to swap their texts or into a pause to move it there, draw in the empty lane (or double-click) to add a subtitle, press I / O to set the start / end at the playhead, and switch to the big timeline (⌘⇧E) to get the waveform full width under the video
-- Editor-style shortcuts (Space, J/K/L, I/O, arrows); everything is keyboard-reachable with a visible focus ring
+- Live checks: overlaps, subtitles too fast, too short or too long
+- Words Whisper was unsure about are highlighted, and an Italian spell checker underlines typos
+- Video preview with the subtitles on top, and a waveform you can zoom, scroll and scrub
+- Timing like in a video editor: drag the edges of a subtitle, move it into a pause, swap two texts, draw a new one in an empty gap, or press I / O at the playhead
 
 **Export**
-- SRT, WebVTT, TXT, ASS and the `.v2srt` project format (reopen and keep editing)
-- **Video with burned-in subtitles** (MP4): ready for reels and social, placed above the
-  on-screen buttons on vertical videos; hardware encoding on Mac
+- SRT, WebVTT, TXT, ASS, and the `.v2srt` project (reopen it and keep editing)
+- **MP4 with burned-in subtitles**, in four styles (classic box, big, outlined, word-by-word highlight for reels); HDR videos stay HDR; hardware encoding on Mac
 - One-click copy for YouTube Studio, Vimeo, Premiere Pro / DaVinci Resolve
 
-**Also**
-- Several projects open in tabs, light and dark theme, autosave
-- **Parameter profiles** (`.vsrtconfig`): *File → Import / Export configuration* to save and share glossary, prompt, VAD and readability limits
-- macOS (Apple Silicon and Intel) and Windows
+**Also:** several projects in tabs, light and dark theme, autosave and crash recovery, parameter profiles (`.vsrtconfig`) to save and share your settings.
 
 ---
 
-## How it works
+## Getting started
 
-```
-video / audio file
-   │  FFmpeg: 16 kHz audio + noise reduction
-   ▼
-Silero VAD ──► speech regions
-   │
-   ▼
-faster-whisper large-v3 (Italian, beam search, prompt + glossary)
-   │  words with timing and confidence
-   ▼
-recover skipped speech ──► subtitle layout (lines, duration, reading speed)
-   │
-   ▼
-editor ──► export SRT / VTT / TXT / ASS / MP4 with subtitles
-```
+There are no ready-made downloads yet: you set the app up from this repository. The scripts do
+the work: they install FFmpeg and Python packages, then start the app.
 
-| Component | Technology |
-|---|---|
-| Speech recognition | faster-whisper (CTranslate2), Whisper `large-v3` model |
-| Voice activity detection | Silero VAD |
-| Audio and video | FFmpeg, Qt Multimedia |
-| Interface | PySide6 (Qt 6) |
-| Packaging | PyInstaller (`.app` / `.dmg`, `.exe`) |
+1. **Download the code:** green **Code** button → **Download ZIP** (and unzip it), or
+   `git clone https://github.com/AleFlu/Video-to-SRT.git`.
+2. **Run the setup** from the project folder:
+
+   | Computer | Command |
+   |---|---|
+   | **Mac** (Apple Silicon or Intel) | `packaging/macos/install.sh --run` in Terminal |
+   | **Windows 10/11** | `packaging\windows\setup_windows.bat --run` — first install [Python 3.11](https://www.python.org/downloads/) (tick *Add Python to PATH*) and FFmpeg ([how](packaging/windows/README.md)) |
+
+3. **Drop a video** on the Home screen, choose the language of the video and *Film* or *Reel*,
+   and press **Avvia**. The first time, the app asks before downloading the speech model it
+   recommends for your computer (and the translation model, if you asked for a translation).
+
+Later runs: `source .venv/bin/activate && python app/main.py` (Windows:
+`.venv\Scripts\activate` then `python app\main.py`).
+
+**Optional extras**
+- **Who is speaking** — download the two voice models (~40 MB) once:
+  `python tools/scarica_modelli_voci.py`
+- **Translation on Windows or Intel Mac** — install `llama-cpp-python` by hand
+  ([instructions](https://github.com/abetlen/llama-cpp-python#installation)). Without it the app
+  transcribes and tells you that translation is not available.
+
+**Build a standalone app** (`.app` / `.dmg` / `.exe`): see [`packaging/`](packaging/README.md).
+The project is free, so the app is **not signed** with a paid certificate. An app you build
+yourself opens normally; a copy built elsewhere is blocked the first time (macOS: right-click →
+**Open**; Windows SmartScreen: **More info** → **Run anyway**).
 
 ---
 
-## Requirements
+## Requirements and models
 
-- **8 GB of RAM** (16 GB for `large-v3`; lighter models are available)
-- **2–5 GB of disk space** for the app and the model you choose
-- **FFmpeg** (installed by the setup scripts)
-- **Python 3.10+** for development (3.11 recommended; the code stays 3.9-compatible)
-- Internet **only** to download the model, once, at the first transcription
+- **RAM:** 8 GB (16 GB recommended for the best speech model and for translation)
+- **Disk:** 2–5 GB for the app and the speech model; 5 GB more for translation
+- **Internet:** only to download the models, once
 
-The app is downloaded **without** a model. It reads the computer's RAM and GPU, marks the
-best model for it as *recommended*, and downloads the model you pick at the first
-transcription, after asking, with a progress bar; an interrupted download resumes where it
-stopped. Models already on disk are marked, and you can switch at any time.
+The app reads your RAM and GPU and recommends the right models. You can switch at any time;
+an interrupted download resumes where it stopped.
+
+**Speech (Whisper)**
 
 | Model | RAM | Download | Italian quality | Recommended on |
 |---|---|---|---|---|
@@ -91,40 +112,19 @@ stopped. Models already on disk are marked, and you can switch at any time.
 | `large-v3-turbo` | ~4 GB | 1.6 GB | ★★★★½ | 8–15 GB of RAM, faster |
 | `large-v3` | ~6 GB | 3.1 GB | ★★★★★ | 16 GB of RAM or more, or an NVIDIA GPU |
 
-**Input formats:** MP4, MOV, MKV, AVI, WebM, M4V · MP3, WAV, M4A, FLAC, OGG, AAC, WMA · SRT and `.v2srt` to reopen a job.
+**Translation (Gemma 4, Apache 2.0)**
 
----
-
-## Installation
-
-| Platform | Setup and run | Build the app |
+| Model | Download | Recommended on |
 |---|---|---|
-| **macOS · Apple Silicon** | `packaging/macos/install.sh --run` | `bash packaging/macos/apple-silicon/build.sh` → `.app` + `.dmg` |
-| **macOS · Intel** | `packaging/macos/install.sh --run` | `bash packaging/macos/intel/build.sh` → `.app` + `.dmg` |
-| **Windows 10/11** | `packaging\windows\setup_windows.bat --run` | `python packaging\windows\build_windows.py` → `.exe` |
+| Gemma 4 E4B Q4_0 | 4.6 GB | under 16 GB of RAM |
+| Gemma 4 E4B Q8_0 | 8 GB | 16 GB of RAM |
+| Gemma 4 26B-A4B Q4_0 | 14.6 GB | 24 GB of RAM or more |
 
-The setup scripts install FFmpeg, create the Python environment and install dependencies; the
-model is chosen and downloaded from the app. Details and troubleshooting: [macOS](packaging/macos/README.md) ·
-[Windows](packaging/windows/README.md).
+On an 8 GB Mac, translation takes about 2–4 seconds per subtitle: close heavy apps (browsers
+with many tabs) during long translations, or the model has to be re-read from disk.
 
-**Manual setup**, from the repository root:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r app/requirements.txt -r requirements-dev.txt
-python app/main.py
-```
-
-FFmpeg must be on `PATH` (macOS: `brew install ffmpeg`). The model downloads at the first transcription.
-
-**About the built app.** The project is free and the app is **not signed** with a paid Apple
-Developer ID or a Windows code-signing certificate. An app you build yourself opens normally. A
-copy built elsewhere (for example the *Build app* artifacts on GitHub Actions) is blocked the
-first time: on macOS right-click the app → **Open** (or run
-`xattr -dr com.apple.quarantine Video-to-SRT.app`); on Windows SmartScreen → **More info** →
-**Run anyway**. Every build runs a self-test (`--self-test`) of the finished app; you can run it
-yourself on any copy: `Video-to-SRT.app/Contents/MacOS/Video-to-SRT --self-test`.
+**Input formats:** MP4, MOV, MKV, AVI, WebM, M4V · MP3, WAV, M4A, FLAC, OGG, AAC, WMA · SRT and
+`.v2srt` to reopen a job.
 
 ---
 
@@ -137,15 +137,56 @@ yourself on any copy: `Video-to-SRT.app/Contents/MacOS/Video-to-SRT --self-test`
 | ⌘O · ⌘N | Open file · new transcription |
 | Space · J / K / L | Play/pause · back 2 s / pause / play |
 | ← / → · ⇧← / ⇧→ | ±1 s · previous / next subtitle |
+| I / O | Start / end of the subtitle at the playhead |
 | ⌘K · ⌘M · ⌘⇧K | Split · merge with next · delete |
 | ⌘Z · ⌘⇧Z | Undo · redo |
 | ⌘F · ⌘⌥F | Search · find and replace |
-| ⌘I | Show/hide the Inspector |
+| ⌘I · ⌘⇧E | Show/hide the Inspector · big timeline |
 | ⌘S · ⌘⇧S · ⌘E | Export SRT · save project · Export tab |
 | ⌘⇧T · ⌘W · ⌃Tab | New tab · close tab · next tab |
 | ⌘⇧L | Light/dark theme |
 
-The full list, with edge cases, is in [`CLAUDE.md`](CLAUDE.md).
+---
+
+## Troubleshooting
+
+- **Translation is not offered:** on Windows and Intel Macs install `llama-cpp-python` (see
+  *Optional extras*); the result screen says why a translation was not done.
+- **"Who is speaking" is greyed out:** download the voice models with
+  `python tools/scarica_modelli_voci.py`; the Home screen says what is missing.
+- **Something went wrong:** the log is `videosrt.log` in `~/Library/Caches/VideoSRT` (Mac),
+  `%LOCALAPPDATA%\VideoSRT` (Windows) or `~/.cache/VideoSRT` (Linux). Autosaves are there too.
+- **Check a built app:** `Video-to-SRT.app/Contents/MacOS/Video-to-SRT --self-test` (exit code 0 = everything works).
+
+---
+
+## How it works
+
+```
+video / audio ──► FFmpeg (16 kHz audio, noise reduction) ──► voice filter (Silero VAD)
+      │
+      ▼
+Whisper (faster-whisper) ──► words with timing ──► subtitles laid out for reading
+      │                                              │
+      │                      who is speaking (sherpa-onnx, optional)
+      ▼
+foreign language? ──► Gemma 4 (llama.cpp) translates into Italian, same timing
+      │
+      ▼
+editor ──► SRT / VTT / TXT / ASS / .v2srt / MP4 with subtitles (FFmpeg)
+```
+
+The full tour — screens, pipeline, translation, editor, files and folders, where things are
+saved — is in **[docs/COME-FUNZIONA.md](docs/COME-FUNZIONA.md)** (Italian).
+
+| Part | Technology |
+|---|---|
+| Interface | PySide6 (Qt 6) |
+| Speech recognition | faster-whisper (CTranslate2), Silero VAD |
+| Translation | Gemma 4 GGUF through llama-cpp-python |
+| Who is speaking | sherpa-onnx (pyannote segmentation, 3D-Speaker) |
+| Audio and video | FFmpeg, Qt Multimedia |
+| Packaging | PyInstaller (`.app` / `.dmg`, `.exe`) |
 
 ---
 
@@ -156,24 +197,23 @@ app/                      the application (one codebase for every platform)
 ├── main.py               entry point
 ├── engine.py             transcription pipeline
 ├── platform_support.py   everything OS-specific
-├── core/                 subtitle model, layout, I/O, configuration, player
+├── core/                 subtitles, layout, translation, export, player (no UI)
 ├── ui/                   PySide6 interface
 └── tests/                pytest suite (offscreen UI)
-packaging/
-├── macos/
-│   ├── apple-silicon/    Apple Silicon build
-│   └── intel/            Intel build
-└── windows/              Windows setup and build
-docs/                     specs, plans, design references, README media
+packaging/                setup and build scripts for macOS and Windows
+tools/                    benchmarks and test clips (speech, translation, voices)
+docs/                     how it works, design notes, plans, README media
 ```
 
 ```bash
+pip install -r app/requirements.txt -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen python -m pytest -q    # Windows (cmd): set QT_QPA_PLATFORM=offscreen
 ruff check app
 ```
 
-GitHub Actions runs lint and tests on macOS, Windows and Linux. Architecture rules (in Italian)
-are in [`CLAUDE.md`](CLAUDE.md).
+GitHub Actions runs lint and tests on macOS, Windows and Linux. Architecture rules and known
+pitfalls (in Italian) are in [`CLAUDE.md`](CLAUDE.md); design notes and plans are listed in
+[`docs/`](docs/README.md).
 
 ---
 
@@ -192,6 +232,11 @@ software comes with no warranty.
 | [Whisper](https://github.com/openai/whisper) (model) | MIT |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
+| [llama-cpp-python](https://github.com/abetlen/llama-cpp-python) / llama.cpp | MIT |
+| [Gemma 4](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF) (model) | Apache 2.0 |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
+| pyannote segmentation 3.0 · 3D-Speaker CAM++ (voice models) | MIT · Apache 2.0 |
+| [pyspellchecker](https://github.com/barrust/pyspellchecker) | MIT |
 | [NumPy](https://numpy.org/) · [soundfile](https://github.com/bastibe/python-soundfile) | BSD-3-Clause |
 | [IBM Plex](https://github.com/IBM/plex) (fonts) | SIL Open Font License 1.1 |
 | [FFmpeg](https://ffmpeg.org/) | LGPLv2.1+ / GPLv2+ depending on the build |
