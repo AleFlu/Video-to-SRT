@@ -176,3 +176,41 @@ def test_preview_contains_srt_timestamps(app, subs):
     et.refresh(segments_raw=[], editor_subs=subs, source_path="", is_modified=False)
     text = et._panel._preview.toPlainText()
     assert "-->" in text   # formato SRT timestamp
+
+
+# ── Lingua (progetto tradotto) ────────────────────────────────────────────────
+
+def _translated_subs():
+    from core.subtitle_model import translated
+    return [translated(Subtitle(0.0, 2.0, "Hi."), "Ciao."),
+            translated(Subtitle(3.0, 5.0, "Bye."), "Addio.")]
+
+
+def test_language_choice_hidden_when_not_translated(app, subs):
+    et = ExportTab()
+    et.refresh(segments_raw=[], editor_subs=subs, source_path="", is_modified=False)
+    assert not et._panel.language_row.isVisibleTo(et._panel)
+
+
+def test_language_choice_exports_the_original(app):
+    from core.language_versions import ORIGINAL
+    et = ExportTab()
+    et.refresh(segments_raw=[], editor_subs=_translated_subs(), source_path="",
+               is_modified=False)
+    row = et._panel.language_row
+    assert row.isVisibleTo(et._panel)
+    assert [s.text for s in et.current_subtitles()] == ["Ciao.", "Addio."]
+    row.combo.setCurrentIndex(row.combo.findData(ORIGINAL))
+    assert [s.text for s in et.current_subtitles()] == ["Hi.", "Bye."]
+    assert "Hi." in et._panel._preview.toPlainText()
+    assert [s.text for s in et.project_subtitles()] == ["Ciao.", "Addio."]
+
+
+def test_language_choice_bilingual(app):
+    from core.language_versions import BILINGUAL
+    et = ExportTab()
+    et.refresh(segments_raw=[], editor_subs=_translated_subs(), source_path="",
+               is_modified=False)
+    row = et._panel.language_row
+    row.combo.setCurrentIndex(row.combo.findData(BILINGUAL))
+    assert [s.text for s in et.current_subtitles()] == ["Ciao.\nHi.", "Addio.\nBye."]

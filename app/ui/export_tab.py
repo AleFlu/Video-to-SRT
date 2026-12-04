@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.constants import SUPPORTED_VIDEO_EXTS
+from core.language_versions import BILINGUAL, ORIGINAL, TRANSLATED, language_version
 from core.subtitle_render import CAPTION_STYLES, DEFAULT_STYLE
 from core.subtitle_model import Subtitle
 from ui.widgets import ElidedLabel
@@ -181,6 +182,7 @@ class ExportTab(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self._subtitles: List[Subtitle] = []
+        self._subtitle_format: str = "film"
         self._source_path: str = ""
         self._is_modified: bool = False
         self._has_editor_subs: bool = False
@@ -206,6 +208,7 @@ class ExportTab(QWidget):
         self._panel.btn_v2srt.clicked.connect(self.save_v2srt_requested)
         self._panel.btn_video.clicked.connect(self.export_video_requested)
         self._panel.style_row.changed.connect(self.caption_style_changed)
+        self._panel.language_row.combo.currentIndexChanged.connect(self._show_panel)
 
         self._stack.setCurrentIndex(0)
 
@@ -222,7 +225,9 @@ class ExportTab(QWidget):
         editor_subs: List[Subtitle],
         source_path: str,
         is_modified: bool,
+        subtitle_format: str = "film",
     ):
+        """``subtitle_format``: formato del progetto (``core.language_versions``)."""
         if editor_subs:
             self._subtitles = editor_subs
             self._has_editor_subs = True
@@ -238,19 +243,30 @@ class ExportTab(QWidget):
 
         self._source_path = source_path
         self._is_modified = is_modified
+        self._subtitle_format = subtitle_format or "film"
+        self._panel.language_row.setVisible(any(s.source_text for s in self._subtitles))
+        self._show_panel()
 
+    def _show_panel(self, *_a) -> None:
         if not self._subtitles:
             self._stack.setCurrentIndex(0)
-        else:
-            self._panel.update_info(
-                subtitles=self._subtitles,
-                source_path=source_path,
-                has_editor_subs=self._has_editor_subs,
-                is_modified=is_modified,
-            )
-            self._stack.setCurrentIndex(1)
+            return
+        self._panel.update_info(
+            subtitles=self.current_subtitles(),
+            source_path=self._source_path,
+            has_editor_subs=self._has_editor_subs,
+            is_modified=self._is_modified,
+        )
+        self._stack.setCurrentIndex(1)
 
     def current_subtitles(self) -> List[Subtitle]:
+        """I sottotitoli da esportare, nella lingua scelta (progetto tradotto)."""
+        row = self._panel.language_row
+        which = row.combo.currentData() if row.isVisibleTo(self._panel) else TRANSLATED
+        return language_version(self._subtitles, which, self._subtitle_format)
+
+    def project_subtitles(self) -> List[Subtitle]:
+        """I sottotitoli del progetto come sono (per il .v2srt, che tiene tutto)."""
         return self._subtitles
 
     def set_caption_style(self, key: str) -> None:
@@ -296,6 +312,30 @@ class _CaptionStyleRow(QWidget):
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(max(0, idx))
         self.combo.blockSignals(False)
+
+
+class _LanguageRow(QWidget):
+    """Riga "Lingua", solo per un progetto tradotto: italiano, originale o entrambi."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("exportStyleRow")
+        self.setFixedHeight(56)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 0, 14, 0)
+        lay.setSpacing(16)
+        title = QLabel("Lingua")
+        title.setObjectName("exportTitle")
+        lay.addWidget(title)
+        lay.addStretch(1)
+        self.combo = QComboBox()
+        self.combo.setAccessibleName("Lingua dei sottotitoli esportati")
+        for label, key in (("Italiano", TRANSLATED), ("Originale", ORIGINAL),
+                           ("Italiano e originale", BILINGUAL)):
+            self.combo.addItem(label, key)
+        title.setBuddy(self.combo)
+        lay.addWidget(self.combo)
+        self.setVisible(False)
 
 
 # ── Placeholder ───────────────────────────────────────────────────────────────
@@ -429,8 +469,9 @@ class _ExportPanel(QWidget):
         self.btn_v2srt = self._row(
             "Progetto .v2srt", "Salva tutto il progetto — riapribile e modificabile",
             tag="V2SRT", hint=_sl("Ctrl+Shift+S"))
+        self.language_row = _LanguageRow()
         root.addLayout(self._section(
-            "Salva file", [self.btn_srt, self.btn_vtt, self.btn_txt, self.btn_ass,
+            "Salva file", [self.language_row, self.btn_srt, self.btn_vtt, self.btn_txt, self.btn_ass,
                            self.btn_v2srt]))
 
         # ── Sezione: Video ─────────────────────────────────────────────────────

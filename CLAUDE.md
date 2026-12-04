@@ -26,6 +26,7 @@ app/                          # tutta l'applicazione
 │   ├── undo_commands.py      # QUndoCommand per ogni modifica
 │   ├── srt_io.py, v2srt_io.py   # lettura/scrittura SRT/VTT/TXT/ASS e progetto .v2srt
 │   ├── export_formats.py     # formati di esportazione (etichetta, filtro, scrittura): unica tabella
+│   ├── language_versions.py  # progetto tradotto esportato in italiano, originale o bilingue
 │   ├── transcription_worker.py  # QThread che chiama engine
 │   ├── transcription_config.py  # configurazione .vsrtconfig (decodifica, glossario, VAD, leggibilità, voci)
 │   ├── diarization.py        # chi parla e quando (sherpa-onnx) e voce di ogni parola
@@ -184,6 +185,10 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
 - **Una sola strada per esportare**: finestra Esporta (⌘S), tab Esportazione, menu dell'editor e
   Salva progetto (⇧⌘S) usano `core.export_formats` e `ui.export_dialogs`
   (`ProjectWidget._save_as`). Un formato nuovo si aggiunge solo in `FORMATS`.
+  Solo il `.v2srt` salva il progetto (`_mark_saved`): un SRT/VTT/TXT/ASS esportato perde voci,
+  stile e originali, quindi chiudere chiede ancora di salvare. Di un progetto tradotto la tab
+  Esportazione esporta italiano, originale o bilingue (`core.language_versions`); il `.v2srt`
+  salva sempre il progetto com'è (`ExportTab.project_subtitles`).
 - **Chi parla** (`core.diarization`, piano in `docs/plans/dialoghi-e-personaggi.md`): con
   `speakers` ≠ "off" il motore diarizza l'audio **originale** (non quello ripulito per
   Whisper) con sherpa-onnx, ogni parola prende la voce del turno con più sovrapposizione,
@@ -218,8 +223,9 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   in cache) → progetto con `source_text`/`source_words` e
   `source_language`/`target_language`/`translation_model` (`source_language` è la lingua
   del video anche senza traduzione: "Traduci" la riusa e ritrova le righe in cache). Annullata
-  o fallita: si apre il progetto trascritto, mai vuoto. Un risultato mai salvato né
-  esportato conta come lavoro non salvato (`_unsaved_result`): chiudere o avviare un altro
+  o fallita: si apre il progetto trascritto, mai vuoto, col motivo sopra l'anteprima (gli
+  avvisi che contano vanno sullo schermo, non solo nella barra di stato). Un risultato mai
+  salvato come progetto conta come lavoro non salvato (`_unsaved_result`): chiudere o avviare un altro
   video nel progetto chiede Salva / Non salvare, e un nuovo Avvia svuota l'editor. Prompt "via di mezzo" e blocchi da 25
   (`core.translation`); film sottotitolo per sottotitolo, reel e Dinamico frase intera
   ridivisa nell'intervallo della frase (`core.translation_reflow`) con punteggiatura

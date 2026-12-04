@@ -810,3 +810,107 @@ def test_transcription_waits_while_another_copy_of_the_app_translates(fakes, mon
     assert _pump(lambda: bool(_WaitingTranscription.started))
     a.request_stop()
     _pump(lambda: not a.is_running())
+
+
+# ── Avvisi sullo schermo, non solo nella barra di stato ───────────────────────
+
+def _notice(pw) -> str:
+    r = pw.result
+    return r.badge_lbl.text() if r.badge_frame.isVisibleTo(r) else ""
+
+
+def test_translation_not_done_is_said_on_the_result_screen(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    monkeypatch.setattr(pjw, "llama_unavailable_reason",
+                        lambda: "llama-cpp-python non installato")
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert "Traduzione non fatta: llama-cpp-python non installato" in _notice(project)
+
+
+def test_failed_translation_is_said_on_the_result_screen(project, fakes):
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "fail"}
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert "memoria finita" in _notice(project)
+
+
+def test_next_result_drops_the_old_notice(project, fakes, monkeypatch):
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "fail"}
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    _answer(monkeypatch, QMessageBox.Discard)
+    fakes.translation.plan = {"fn": lambda subs: [translated(s, "Ciao.") for s in subs]}
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    assert project.project.is_translated()
+    assert _notice(project) == ""
+
+
+# ── Chiusura durante la traduzione ────────────────────────────────────────────
+
+def test_closing_during_translation_speaks_of_translation(project, fakes, monkeypatch):
+    fakes.transcription(SEG, "en")
+    fakes.translation.plan = {"how": "wait"}
+    _start(project, fakes.tmp, "en", "it")
+    deadline = time.monotonic() + 5
+    while not fakes.translation.started and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda parent, title, text, *a: asked.append(
+                            (title, text)) or QMessageBox.No))
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda parent, title, text, *a: asked.append(
+                            (title, text)) or QMessageBox.Ok))
+    assert project.can_close() is False
+    project.open_path(str(fakes.tmp / "altro.srt"))
+    assert len(asked) == 2
+    for title, text in asked:
+        assert "traduzione" in (title + text).lower()
+        assert "trascrizione" not in (title + text).lower()
+    project.progress.request_stop()
+    fakes.run_all(project)
+
+
+# ── Un'esportazione non è un salvataggio del progetto ─────────────────────────
+
+def test_exporting_an_srt_still_asks_to_save_the_project(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    monkeypatch.setattr(pjw, "ask_save_path", lambda *a, **k: str(fakes.tmp / "s.srt"))
+    project._save_as(project._editor_subtitles(), ".srt")
+    assert (fakes.tmp / "s.srt").exists()
+    assert project.autosave_path().exists()
+    asked = _answer(monkeypatch, QMessageBox.Cancel)
+    assert project.can_close() is False and len(asked) == 1
+
+
+# ── Lingua nella tab Esportazione ─────────────────────────────────────────────
+
+def test_export_tab_original_srt_and_project_stays_translated(project, fakes, monkeypatch):
+    import ui.project_widget as pjw
+    from core.language_versions import ORIGINAL
+    from core.v2srt_io import load_project
+    fakes.transcription(SEG, "en")
+    _start(project, fakes.tmp, "en", "it")
+    fakes.run_all(project)
+    project.tab_bar.set_current(2)
+    project._refresh_export_tab()
+    row = project.export_tab._panel.language_row
+    row.combo.setCurrentIndex(row.combo.findData(ORIGINAL))
+    out = {"path": ""}
+    monkeypatch.setattr(pjw, "ask_save_path", lambda *a, **k: out["path"])
+    out["path"] = str(fakes.tmp / "orig.srt")
+    project._on_tab_export_srt()
+    assert "Hi." in (fakes.tmp / "orig.srt").read_text(encoding="utf-8")
+    out["path"] = str(fakes.tmp / "p.v2srt")
+    project._on_tab_save_v2srt()
+    saved, _ = load_project(out["path"])
+    assert [(s.text, s.source_text) for s in saved.subtitles] == [("Ciao.", "Hi.")]

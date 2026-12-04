@@ -234,9 +234,8 @@ class ProjectWidget(QWidget):
         self.progress.transcription_cancelled.connect(self._go_drop)
         self.progress.transcription_failed.connect(self._on_transcription_failed)
         self.progress.translation_done.connect(self._on_translation_done)
-        self.progress.translation_cancelled.connect(
-            lambda: self._on_translation_stopped("annullata"))
-        self.progress.translation_failed.connect(self._on_translation_stopped)
+        self.progress.translation_cancelled.connect(self._on_translation_cancelled)
+        self.progress.translation_failed.connect(self._on_translation_failed)
 
         self.result.export_requested.connect(self.do_export)
         self.result.open_editor_requested.connect(self._on_open_editor)
@@ -443,8 +442,8 @@ class ProjectWidget(QWidget):
         self._video_language = config.whisper_language or detected or ""
         if self._maybe_translate(segments, source_path, detected):
             return
-        self._show_transcribed(segments, source_path)
         note = getattr(self, "_translation_note", "")
+        self._show_transcribed(segments, source_path, note=note)
         if note:
             self.status_text.emit(note)
 
@@ -507,16 +506,26 @@ class ProjectWidget(QWidget):
         self._write_autosave_now()
         self.status_text.emit(f"{len(subs)} sottotitoli · Traduzione completata")
 
+    def _on_translation_cancelled(self) -> None:
+        self._on_translation_stopped("annullata")
+
+    def _on_translation_failed(self, err: str) -> None:
+        from_editor = self._translation_from_editor
+        self._on_translation_stopped(err)
+        if from_editor:
+            QMessageBox.warning(self, "Traduzione non riuscita", f"Traduzione non fatta: {err}")
+
     def _on_translation_stopped(self, reason: str) -> None:
-        """Traduzione annullata o fallita: si apre il progetto trascritto, mai vuoto
-        (dall'editor: si torna all'editor com'era)."""
+        """Traduzione annullata o fallita: si apre il progetto trascritto, mai vuoto, col
+        motivo sopra l'anteprima (dall'editor: si torna all'editor com'era)."""
+        note = f"Traduzione non fatta: {reason}"
         if self._translation_from_editor:
             self._translation_from_editor = False
             self._back_to_editor()
         else:
             segments, source_path = self._translation_source
-            self._show_transcribed(segments, source_path)
-        self.status_text.emit(f"Traduzione non fatta: {reason}")
+            self._show_transcribed(segments, source_path, note=note)
+        self.status_text.emit(note)
 
     # ── Traduzione chiesta dall'editor (SRT importato, progetto non tradotto) ──
 
@@ -542,11 +551,13 @@ class ProjectWidget(QWidget):
             return
         if any(s.source_text for s in subs):
             # tradotto, anche solo in parte: i pezzi senza originale sono già italiani
-            self.status_text.emit("I sottotitoli sono già tradotti")
+            QMessageBox.information(self, "Traduci in italiano",
+                                    "I sottotitoli sono già tradotti.")
             return
         target = "it"
         if self.project.source_language == target:
-            self.status_text.emit("I sottotitoli sono già in italiano")
+            QMessageBox.information(self, "Traduci in italiano",
+                                    "I sottotitoli sono già in italiano.")
             return
         reason = llama_unavailable_reason()
         if reason:
@@ -611,8 +622,9 @@ class ProjectWidget(QWidget):
                            exc_info=True)
 
     def _show_transcribed(self, segments: list, source_path: str,
-                          translated: bool = False) -> None:
-        """Risultato, editor e stato a fine lavoro (trascrizione, o traduzione)."""
+                          translated: bool = False, note: str = "") -> None:
+        """Risultato, editor e stato a fine lavoro (trascrizione, o traduzione); ``note``
+        va sopra l'anteprima (perché la traduzione non c'è)."""
         self._segments_raw = segments
         self._source_path  = source_path
         self._editor_loaded = False
@@ -628,7 +640,7 @@ class ProjectWidget(QWidget):
         self._set_title(Path(source_path).stem)
 
         self._add_to_recent(source_path)
-        self.result.show_result(segments, source_path, translated=translated)
+        self.result.show_result(segments, source_path, translated=translated, note=note)
         self.result.set_modified_badge(False)
         self._go_result()
         self._unlock_tabs()
@@ -773,9 +785,10 @@ class ProjectWidget(QWidget):
         """Dispatch: .v2srt → editor, .srt → editor, video/audio → Drop pre-caricato."""
         # INV5: non sovrascrivere lo stato mentre un worker è attivo
         if self.progress.is_running():
+            job = self._running_job()
             QMessageBox.warning(
-                self, "Trascrizione in corso",
-                "C'è una trascrizione in corso. Attendi il completamento "
+                self, f"{job.capitalize()} in corso",
+                f"C'è una {job} in corso. Attendi il completamento "
                 "o annullala prima di aprire un altro file.",
             )
             return
@@ -830,7 +843,7 @@ class ProjectWidget(QWidget):
         self._save_as(self.export_tab.current_subtitles(), ".ass")
 
     def _on_tab_save_v2srt(self, *_a) -> None:
-        self._save_as(self.export_tab.current_subtitles(), V2SRT_EXT)
+        self._save_as(self.export_tab.project_subtitles(), V2SRT_EXT)
 
     def save_v2srt(self):
         self._save_as(self._editor_subtitles(), V2SRT_EXT)
@@ -875,7 +888,9 @@ class ProjectWidget(QWidget):
             return
         if fmt.is_project:
             self._add_to_recent(path)       # File → Apri recenti, senza doverlo riaprire
-        self._mark_exported(path, "Progetto salvato" if fmt.is_project else "Esportato")
+            self._mark_saved(path, "Progetto salvato")
+        else:
+            self.status_text.emit(f"Esportato: {Path(path).name}")
 
     # ── Video con i sottotitoli impressi ───────────────────────────────────────
 
@@ -973,10 +988,15 @@ class ProjectWidget(QWidget):
         self._finish_burn()
 
     def _on_exported(self, path: str):
-        self._mark_exported(path, "Salvato")
+        """Dalla finestra Esporta: solo il .v2srt salva il progetto."""
+        if Path(path).suffix.lower() == V2SRT_EXT:
+            self._mark_saved(path, "Salvato")
+        else:
+            self.status_text.emit(f"Esportato: {Path(path).name}")
 
-    def _mark_exported(self, path: str, label: str = "Esportato"):
-        """Allinea lo stato dopo un salvataggio riuscito (INV2: badge ↔ modifiche)."""
+    def _mark_saved(self, path: str, label: str):
+        """Allinea lo stato dopo un salvataggio riuscito del progetto (INV2: badge ↔
+        modifiche). Un'esportazione (SRT, VTT…) no: perde voci, stile e originali."""
         self.workspace.mark_saved()
         self.project.modified = False
         self._unsaved_result = False
@@ -1010,6 +1030,7 @@ class ProjectWidget(QWidget):
             editor_subs=editor_subs,
             source_path=self._source_path,
             is_modified=self.workspace.is_modified(),
+            subtitle_format=self.project.subtitle_format,
         )
 
     def _refresh_editor_badge(self):
@@ -1103,9 +1124,10 @@ class ProjectWidget(QWidget):
         TUTTE le conferme sono state date.
         """
         if self.progress.is_running():
+            job = self._running_job()
             ans = QMessageBox.question(
-                self, "Trascrizione in corso",
-                "La trascrizione è in corso. Chiudere comunque?",
+                self, f"{job.capitalize()} in corso",
+                f"La {job} è in corso. Chiudere comunque?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -1113,6 +1135,10 @@ class ProjectWidget(QWidget):
                 return False
 
         return self.confirm_discard_changes()
+
+    def _running_job(self) -> str:
+        """Il lavoro in corso, per le domande: "traduzione" o "trascrizione"."""
+        return "traduzione" if self.progress.is_translating() else "trascrizione"
 
     def teardown(self):
         """

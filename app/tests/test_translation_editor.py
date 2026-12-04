@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QObject, QSettings, Signal
-from PySide6.QtWidgets import QApplication, QInputDialog
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 import platform_support
 from core.subtitle_model import Subtitle, translated
@@ -101,6 +101,8 @@ class _FakeTranslation(QObject):
     def run(self):
         if _FakeTranslation.how == "cancel":
             self.cancelled.emit()
+        elif _FakeTranslation.how == "fail":
+            self.failed.emit("memoria finita")
         else:
             self.finished.emit([translated(s, "Ciao.") for s in self._subs])
 
@@ -197,13 +199,14 @@ def test_translate_from_menu_on_partly_translated_project_changes_nothing(projec
     pw = project.pw
     tl = pw.workspace.timeline
     tl.load_subtitles([translated(Subtitle(0, 1, "Hi."), "Ciao."), Subtitle(1, 2, "a tutti.")])
-    statuses = []
-    pw.status_text.connect(statuses.append)
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information",
+                        staticmethod(lambda parent, title, text, *a: shown.append(text)))
     tl.act_translate.trigger()                 # dal menu Modifica: l'azione scatta lo stesso
     project.run_all()
     assert _FakeTranslation.started == []
     assert [s.text for s in tl.get_subtitles()] == ["Ciao.", "a tutti."]
-    assert any("già tradott" in s for s in statuses)
+    assert any("già tradott" in s for s in shown)
 
 
 def test_translate_from_editor_releases_whisper_first(project, monkeypatch):
@@ -240,3 +243,28 @@ def test_main_menu_translate_follows_the_active_project(app):
             pw.teardown()
             pw._export_panel.close()
         win.deleteLater()
+
+
+def test_already_italian_is_said_in_a_window(project, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information",
+                        staticmethod(lambda parent, title, text, *a: shown.append(text)))
+    pw = project.pw
+    pw.project.source_language = "it"
+    pw.workspace.timeline.act_translate.trigger()
+    project.run_all()
+    assert _FakeTranslation.started == []
+    assert shown and "italiano" in shown[0]
+
+
+def test_failed_translation_from_the_editor_is_said_in_a_window(project, monkeypatch):
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: ("Inglese", True)))
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda parent, title, text, *a: shown.append(text)))
+    _FakeTranslation.how = "fail"
+    project.pw.workspace.timeline.act_translate.trigger()
+    project.run_all()
+    assert project.pw.is_editor_current()
+    assert shown and "memoria finita" in shown[0]

@@ -32,6 +32,8 @@ from ui.widgets import ElidedLabel
 _ROW_H = 36
 
 
+_MODIFIED_NOTICE = "Versione modificata nell'editor — i sottotitoli qui sono quelli originali"
+
 def _fmt_ts(s: float) -> str:
     """Stesso formato (e arrotondamento) dei tempi nell'editor."""
     return format_timestamp(s)
@@ -209,9 +211,9 @@ class ResultWidget(QWidget):
         self._badge_icon = QLabel()
         self._badge_icon.setFixedSize(16, 16)
         badge_lay.addWidget(self._badge_icon, 0, Qt.AlignTop)
-        self.badge_lbl = QLabel(
-            "Versione modificata nell'editor — i sottotitoli qui sono quelli originali"
-        )
+        self.badge_lbl = QLabel("")
+        self._note = ""                 # perché la traduzione non c'è (vuoto = nulla)
+        self._modified = False          # versione modificata nell'editor
         self.badge_lbl.setWordWrap(True)
         badge_lay.addWidget(self.badge_lbl, 1)
         self.badge_frame.setVisible(False)
@@ -365,9 +367,13 @@ class ResultWidget(QWidget):
 
     # ── API pubblica ───────────────────────────────────────────────────────────
 
-    def show_result(self, segments: list, source_path: str, translated: bool = False):
-        """``translated``: i sottotitoli sono la traduzione, non la trascrizione."""
+    def show_result(self, segments: list, source_path: str, translated: bool = False,
+                    note: str = ""):
+        """``translated``: i sottotitoli sono la traduzione, non la trascrizione.
+        ``note``: avviso sopra l'anteprima (per esempio perché la traduzione non c'è)."""
         self._segments = segments
+        self._note = note
+        self._update_notice()
         self._source_path = source_path
 
         n = len(segments)
@@ -387,4 +393,12 @@ class ResultWidget(QWidget):
         self._preview_view.scrollToTop()
 
     def set_modified_badge(self, visible: bool):
-        self.badge_frame.setVisible(visible)
+        self._modified = visible
+        self._update_notice()
+
+    def _update_notice(self) -> None:
+        lines = [self._note] if self._note else []
+        if self._modified:
+            lines.append(_MODIFIED_NOTICE)
+        self.badge_lbl.setText("\n".join(lines))
+        self.badge_frame.setVisible(bool(lines))

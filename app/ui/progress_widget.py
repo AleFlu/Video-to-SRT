@@ -960,6 +960,10 @@ class ProgressWidget(QWidget):
         """True se lavora o se è in coda per farlo."""
         return self._thread is not None or self._pending is not None
 
+    def is_translating(self) -> bool:
+        """True se il lavoro in corso (o in coda) è una traduzione."""
+        return self.is_running() and self._translating
+
     # ---- Slots worker ----
 
     def _on_status(self, msg: str):
