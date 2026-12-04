@@ -130,6 +130,37 @@ def test_seek_before_load_is_remembered_and_applied(app):
     assert fake.positions == [4_000]    # una volta sola
 
 
+class _StoppedPlayer(_FakeMediaPlayer):
+    """Player fermo (appena aperto): registra anche le pause."""
+
+    def __init__(self, has_video: bool):
+        super().__init__()
+        self.paused = 0
+        self._has_video = has_video
+
+    def playbackState(self):  # noqa: N802
+        return QMediaPlayer.PausedState if self.paused else QMediaPlayer.StoppedState
+
+    def hasVideo(self):  # noqa: N802
+        return self._has_video
+
+    def pause(self):
+        self.paused += 1
+
+
+@pytest.mark.parametrize("has_video, pauses", [(True, 1), (False, 0)])
+def test_seek_on_a_stopped_player_pauses_only_for_video(app, has_video, pauses):
+    # La pausa serve solo a mostrare il fotogramma; su un audio non serve, e sul backend
+    # Linux della CI (WAV, senza uscita audio) a volte bloccava la suite
+    from core.audio_player import AudioPlayer
+    p = AudioPlayer()
+    p._player = _StoppedPlayer(has_video)
+    p._is_ready = True
+    p.seek(3_000)
+    assert p._player.positions == [3_000]
+    assert p._player.paused == pauses
+
+
 # ── Workspace reale: click sulla forma d'onda in pausa ───────────────────────
 
 @pytest.fixture

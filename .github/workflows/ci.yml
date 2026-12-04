@@ -52,7 +52,9 @@ jobs:
       - name: Lint (ruff)
         run: ruff check app
 
-      # -v: in caso di crash nativo (segfault/abort) il log mostra quale test era in corso
+      # -v: in caso di crash nativo (segfault/abort) il log mostra quale test era in corso.
+      # La suite dura ~3 minuti: un test bloccato fallisce qui invece di girare per ore
       - name: Test (pytest)
+        timeout-minutes: 15
         run: python -m pytest -v
 

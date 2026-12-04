@@ -246,9 +246,12 @@ class AudioPlayer(QObject):
         """Sposta il media. Col player fermo (appena aperto, dopo Stop o a fine video) il
         backend non decodifica il fotogramma e il monitor resterebbe nero: dopo lo
         spostamento si passa in pausa, che lo mostra senza far partire la riproduzione
-        (prima no: la pausa annuncerebbe la posizione vecchia e sposterebbe la selezione)."""
+        (prima no: la pausa annuncerebbe la posizione vecchia e sposterebbe la selezione).
+        Solo con un video: su un audio non c'è nulla da mostrare, e sul backend Linux della
+        CI la pausa di un WAV a volte bloccava i test."""
         self._player.setPosition(ms)
-        if self._player.playbackState() == QMediaPlayer.StoppedState:
+        if (self._player.playbackState() == QMediaPlayer.StoppedState
+                and self._player.hasVideo()):
             self._player.pause()
 
     def _emit_position(self):
