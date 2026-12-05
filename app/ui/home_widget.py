@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 from core.constants import (
     SUPPORTED_AUDIO_EXTS, SUPPORTED_MEDIA_EXTS, SUPPORTED_SUBTITLE_EXTS,
 )
+from core.spelling import SPELLER
 from core.transcription_config import AUTO_LANGUAGE, TranscriptionConfig, parse_glossary
 from core.translation_models import (
     CUSTOM_PATH_SETTINGS_KEY, SPEED_SETTINGS_KEY, default_secs_per_cue,
@@ -846,6 +847,7 @@ class HomeWidget(QWidget):
             "Whisper li tiene presenti per tutta la trascrizione."
         )
         self.glossary_edit.setStyleSheet(_line_edit_ss())
+        self.glossary_edit.textChanged.connect(self._on_glossary_text)
         self.glossary_edit.setText(", ".join(self._config.decoding.glossary))
         gl.addWidget(self.glossary_edit)
         lay.addWidget(row_g)
@@ -1121,6 +1123,10 @@ class HomeWidget(QWidget):
         self._set_format(config.readability.subtitle_format)
         self._set_speakers(config.speakers)
         self._update_config_label()
+
+    def _on_glossary_text(self, text: str) -> None:
+        """Le parole del glossario non sono errori nel controllo ortografico dell'editor."""
+        SPELLER.set_glossary(self, parse_glossary(text))
 
     def current_config(self) -> TranscriptionConfig:
         """Configurazione completa con le scelte attuali dei controlli.

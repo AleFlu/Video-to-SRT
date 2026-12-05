@@ -318,7 +318,8 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   Le incerte si evidenziano solo finché `text == asr_text` (nessuno stato da azzerare: l'undo
   le riporta); dividi/unisci conservano `asr_text`. Il dizionario di pyspellchecker non ha
   morfologia: le parole di `asr_text` sono considerate giuste, quindi l'ortografia segnala
-  soprattutto i refusi scritti a mano. Nel build entra solo `it.json.gz`.
+  soprattutto i refusi scritti a mano. Le parole del glossario di ogni Home aperta contano
+  come giuste (`Speller.set_glossary`, finché la Home esiste). Nel build entra solo `it.json.gz`.
 - **Build e firma macOS**: dopo ogni build `build_mac.py` controlla le librerie fuori dal bundle
   (`packaging/macos/check_bundle.py`) e lancia `--self-test` sull'app compilata (PATH senza
   Homebrew). Con l'hardened runtime anche gli eseguibili di supporto (ffmpeg) vanno firmati con

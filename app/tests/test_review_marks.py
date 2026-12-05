@@ -91,6 +91,34 @@ def test_user_dictionary_is_remembered(app):
     assert Speller().is_known("scrumble")          # salvato nelle preferenze
 
 
+def test_glossary_words_are_known_while_the_glossary_is_in_use(app, speller):
+    class _Owner:                                   # una Home: tiene il suo glossario
+        pass
+    home_a, home_b = _Owner(), _Owner()
+    changed = []
+    speller.notifier.changed.connect(lambda: changed.append(1))
+    assert _bad(speller, "Lisan al gaib. Usul arriva.") == ["Lisan", "gaib", "Usul"]
+    speller.set_glossary(home_a, ["Lisan al-Gaib", "Muad'Dib"])
+    speller.set_glossary(home_b, ["Usul"])
+    assert _bad(speller, "Lisan al gaib. Usul arriva.") == [] and changed == [1, 1]
+    speller.set_glossary(home_a, ["Lisan al-Gaib", "Muad'Dib"])    # uguale: niente avviso
+    assert changed == [1, 1]
+    speller.set_glossary(home_b, [])                # glossario svuotato
+    assert _bad(speller, "Lisan al gaib. Usul arriva.") == ["Usul"]
+    del home_a                                      # Home chiusa: il suo glossario sparisce
+    assert _bad(speller, "Lisan al gaib. Usul arriva.") == ["Lisan", "gaib", "Usul"]
+
+
+def test_home_glossary_reaches_the_spell_check(app, no_user_words):
+    from ui.home_widget import HomeWidget
+    home = HomeWidget()
+    assert no_user_words.misspelled_spans("Fedaykin pronti.") != ()
+    home.glossary_edit.setText("Fedaykin, Shai-Hulud")
+    assert no_user_words.misspelled_spans("Fedaykin pronti.") == ()
+    home.glossary_edit.setText("")
+    assert no_user_words.misspelled_spans("Fedaykin pronti.") != ()
+
+
 def test_missing_library_turns_spelling_off(speller, monkeypatch):
     monkeypatch.setitem(sys.modules, "spellchecker", None)
     off = Speller(user_words=[])

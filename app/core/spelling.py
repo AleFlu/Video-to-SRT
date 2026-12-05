@@ -14,7 +14,9 @@ Due aiuti alla revisione, che non toccano la trascrizione:
   incerte); il controllo trova quindi soprattutto i refusi scritti a mano. Un SRT
   importato (senza trascrizione) è controllato tutto. Si ignorano i nomi propri
   (maiuscola fuori da inizio frase), le sigle, le parole elise ("cos'", "l'") e quelle di
-  una lettera. Le parole aggiunte dall'utente stanno in QSettings (``USER_WORDS_KEY``).
+  una lettera. Le parole aggiunte dall'utente stanno in QSettings (``USER_WORDS_KEY``);
+  quelle del glossario di ogni Home aperta (``Speller.set_glossary``) valgono finché la
+  Home esiste, così "Muad'Dib" o "Fedaykin" scritti a mano non sono errori.
 
 Se ``pyspellchecker`` manca (ambiente vecchio) il controllo ortografico è spento e le
 parole incerte funzionano lo stesso.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from PySide6.QtCore import QObject, QSettings, Signal
@@ -103,6 +106,9 @@ class Speller:
         self._user: Optional[Set[str]] = (
             {w.lower() for w in user_words} if user_words is not None else None)
         self._cache: Dict[Tuple[str, str], Tuple[Span, ...]] = {}
+        # parole del glossario di ogni Home: sparisce da solo quando la Home viene distrutta
+        self._glossaries: "weakref.WeakKeyDictionary[object, FrozenSet[str]]" = (
+            weakref.WeakKeyDictionary())
 
     # ---- Dizionario ----
     def _load(self):
@@ -140,12 +146,27 @@ class Speller:
         self._cache.clear()
         self.notifier.changed.emit()
 
+    def set_glossary(self, owner: object, terms: Iterable[str]) -> None:
+        """Le parole dei termini di ``owner`` (una Home) contano come giuste."""
+        words = frozenset(m.group().lower() for term in terms for m in _WORD_RE.finditer(term))
+        if self._glossaries.get(owner, frozenset()) == words:
+            return
+        if owner not in self._glossaries:
+            weakref.finalize(owner, self._cache.clear)     # Home chiusa: risultati vecchi
+        self._glossaries[owner] = words
+        self._cache.clear()
+        self.notifier.changed.emit()
+
+    def _in_glossary(self, word: str) -> bool:
+        return any(word in words for words in self._glossaries.values())
+
     def is_known(self, word: str) -> bool:
         w = word.lower()
         checker = self._load()
         if checker is None:
             return True
-        return w in _EXTRA_WORDS or w in self.user_words() or w in checker
+        return (w in _EXTRA_WORDS or w in self.user_words() or self._in_glossary(w)
+                or w in checker)
 
     # ---- Controllo ----
     def misspelled_spans(self, text: str, asr_text: str = "") -> Tuple[Span, ...]:

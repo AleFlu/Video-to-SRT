@@ -291,7 +291,7 @@ veloce, a testo identico. L'app impara la velocità vera e la usa per le stime.
   corsia vuota crea un sottotitolo nuovo. **I** e **O** mettono inizio e fine al playhead.
 - **Revisione**: le parole incerte di Whisper sono evidenziate finché la riga non si modifica;
   il controllo ortografico italiano sottolinea i refusi, con suggerimenti e "Aggiungi al
-  dizionario".
+  dizionario". Le parole del glossario della Home contano come giuste.
 - **Timeline grande** (⌘⇧E): monitor sopra e forma d'onda a tutta larghezza.
 - **Schermo intero** del video con i sottotitoli: doppio clic sul monitor.
 - Tutto si fa anche da tastiera; l'elenco completo delle scorciatoie è nel README e in
