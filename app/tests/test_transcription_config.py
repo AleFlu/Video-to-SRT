@@ -148,7 +148,8 @@ def test_default_config_produces_historic_whisper_kwargs_plus_glossary(monkeypat
                                                                        prompt, vad):
     expected = dict(_HISTORIC_DECODE, language=engine.normalize_language(language),
                     initial_prompt=prompt, vad_filter=vad,
-                    hotwords=glossary_sentence(DEFAULT_GLOSSARY))
+                    hotwords=glossary_sentence(DEFAULT_GLOSSARY,
+                                               engine.normalize_language(language)))
     if vad:
         expected["vad_parameters"] = _HISTORIC_VAD
     without = _capture_transcribe(monkeypatch, language=language, vad_filter=vad)
@@ -162,7 +163,7 @@ def test_custom_config_reaches_faster_whisper(monkeypatch):
     cfg = _custom_config()
     kw = _capture_transcribe(monkeypatch, language="en", vad_filter=True, config=cfg)
     assert kw["initial_prompt"] == "Tech talk: Kubernetes, PyTorch."
-    assert kw["hotwords"] == "Parliamo di Kubernetes, PyTorch e Mario Rossi. Sì, è così."
+    assert kw["hotwords"] == "We talk about Kubernetes, PyTorch and Mario Rossi."
     assert kw["temperature"] == [0.0, 0.3]
     assert (kw["patience"], kw["no_speech_threshold"], kw["log_prob_threshold"],
             kw["compression_ratio_threshold"], kw["condition_on_previous_text"]) == (
@@ -1132,11 +1133,33 @@ def test_saved_config_restored_at_startup(ui_env, qapp):
 
 def test_glossary_hotwords_are_a_punctuated_sentence():
     """Regressione: un elenco nudo negli hotwords toglieva la punteggiatura dopo i 30 s."""
-    assert glossary_sentence([]) is None
-    assert glossary_sentence(["git"]) == "Parliamo di git. Sì, è così."
-    hw = DecodingOptions().hotwords()
-    assert hw.startswith("Parliamo di ") and hw.endswith(". Sì, è così.")
+    assert glossary_sentence([], "it") is None
+    assert glossary_sentence(["git"], "it") == "Parliamo di git."
+    hw = DecodingOptions().hotwords("it")
+    assert hw.startswith("Parliamo di ") and hw.endswith(".")
     assert all(t in hw for t in DEFAULT_GLOSSARY)
+
+
+@pytest.mark.parametrize("language, expected", [
+    ("en", "We talk about Naib, Usul and Fremen."),
+    ("es", "Hablamos de Naib, Usul y Fremen."),
+    ("fr", "Nous parlons de Naib, Usul et Fremen."),
+    ("de", "Wir sprechen über Naib, Usul und Fremen."),
+    ("pt", "Falamos de Naib, Usul e Fremen."),
+    ("ja", "Naib, Usul, Fremen."),         # lingua senza frase: elenco con punteggiatura
+    (None, "Naib, Usul, Fremen."),         # lingua incerta o più lingue nel video
+])
+def test_glossary_sentence_follows_the_video_language(language, expected):
+    """Regressione: la frase era sempre italiana con "Sì, è così." in coda, e Whisper la
+    ricopiava nei video in altre lingue ("È così." in un film inglese)."""
+    assert glossary_sentence(["Naib", "Usul", "Fremen"], language) == expected
+
+
+def test_whisper_gets_the_glossary_in_the_video_language(monkeypatch):
+    kw = _capture_transcribe(monkeypatch, language="en", vad_filter=False,
+                             config=TranscriptionConfig())
+    assert kw["hotwords"].startswith("We talk about ")
+    assert "così" not in kw["hotwords"]
 
 
 def test_dynamic_format_limits_words_and_uses_light_punctuation():

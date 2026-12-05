@@ -283,6 +283,11 @@ l'auto-scroll del playhead resta sospeso per 2 s (`FOLLOW_HOLD_S`); un seek espl
   Un segmento di Whisper che scavalca il tratto recuperato viene diviso attorno a esso
   (`_drop_stretched_words`): tenuto intero, le parole recuperate finivano dopo le sue e
   si perdeva una frase (matteo con "moda lenta" nel glossario).
+- **Glossario a Whisper** (`glossary_sentence`): una frase con punteggiatura nella lingua del
+  video (it, en, es, fr, de, pt; altrimenti e con lingua incerta l'elenco con il punto). Un
+  elenco nudo toglieva la punteggiatura dopo i 30 s; la frase italiana fissa con "Sì, è così."
+  finiva copiata nei video inglesi ("È così.", l'elenco dei nomi in Dune 2). Misurato su 7 clip
+  italiane e 6 inglesi: senza la coda l'italiano non peggiora e le intrusioni spariscono.
 - **Video con sottotitoli** (`core.burn_in`): i sottotitoli sono PNG trasparenti disegnati con Qt e
   sovrapposti da ffmpeg (`overlay` + concat demuxer), perché l'ffmpeg di Homebrew non ha libass né
   freetype (niente filtri `subtitles`/`drawtext`). Encoder: VideoToolbox al bitrate della sorgente

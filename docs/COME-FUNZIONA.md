@@ -129,8 +129,9 @@ flowchart TD
 4. **Whisper.** faster-whisper (CTranslate2) decodifica con beam search (5), temperature di
    ripiego e un **prompt iniziale** scritto come un esempio di trascrizione ben fatta: Whisper
    non segue istruzioni, imita lo stile del testo che lo precede. Il **glossario** aggiunge nomi,
-   marchi e termini inglesi da scrivere così come sono. Ogni parola esce con inizio, fine e
-   probabilità.
+   marchi e termini inglesi da scrivere così come sono; arriva a Whisper come una breve frase
+   nella lingua del video, perché una frase in un'altra lingua finiva copiata nei sottotitoli.
+   Ogni parola esce con inizio, fine e probabilità.
 5. **Parlato saltato.** Se il VAD dice "qui c'è voce" ma Whisper non ha scritto nulla, quel
    tratto viene ritrascritto da solo; le parole "stirate" su molti secondi vengono sostituite.
 6. **Parole incerte.** Le parole con probabilità sotto 0,5 restano segnate e l'editor le

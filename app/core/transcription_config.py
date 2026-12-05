@@ -173,13 +173,28 @@ def _check_prompts(path: str, value: Any) -> Tuple[Tuple[str, str], ...]:
     return tuple(sorted(prompts.items()))
 
 
-def glossary_sentence(terms) -> Optional[str]:
-    """Frase con punteggiatura che contiene i termini del glossario (None se vuoto)."""
+# Frase del glossario nella lingua del video: (frase con {} al posto dei termini,
+# congiunzione prima dell'ultimo). Le altre lingue, e la lingua incerta, hanno l'elenco con
+# la punteggiatura: una frase in un'altra lingua Whisper la ricopia nei sottotitoli.
+_GLOSSARY_SENTENCES: Dict[str, Tuple[str, str]] = {
+    "it": ("Parliamo di {}.", " e "),
+    "en": ("We talk about {}.", " and "),
+    "es": ("Hablamos de {}.", " y "),
+    "fr": ("Nous parlons de {}.", " et "),
+    "de": ("Wir sprechen über {}.", " und "),
+    "pt": ("Falamos de {}.", " e "),
+}
+
+
+def glossary_sentence(terms, language: Optional[str]) -> Optional[str]:
+    """Frase con punteggiatura, nella lingua ``language``, che contiene i termini del
+    glossario (None se vuoto)."""
     terms = [t for t in terms if t]
     if not terms:
         return None
-    body = terms[0] if len(terms) == 1 else ", ".join(terms[:-1]) + " e " + terms[-1]
-    return f"Parliamo di {body}. Sì, è così."
+    template, last = _GLOSSARY_SENTENCES.get(language or "", ("{}.", ", "))
+    body = terms[0] if len(terms) == 1 else ", ".join(terms[:-1]) + last + terms[-1]
+    return template.format(body)
 
 
 def parse_glossary(text: str) -> Tuple[str, ...]:
@@ -267,15 +282,17 @@ class DecodingOptions:
             return None
         return dict(self.initial_prompts).get(language) or None
 
-    def hotwords(self) -> Optional[str]:
+    def hotwords(self, language: Optional[str]) -> Optional[str]:
         """Glossario nel formato di ``hotwords`` di faster-whisper (None se vuoto).
 
         Gli hotwords vengono ripassati al modello a ogni finestra di 30 s e Whisper ne
         imita lo stile: un semplice elenco separato da virgole gli fa perdere la
         punteggiatura nelle finestre successive alla prima (verificato su audio reale).
-        Per questo il glossario diventa una frase italiana con punteggiatura.
+        Per questo il glossario diventa una frase con punteggiatura nella lingua del video:
+        con una frase italiana fissa, nei video in altre lingue Whisper scriveva "È così."
+        e ricopiava l'elenco dei termini (misurato su clip inglesi).
         """
-        return glossary_sentence(self.glossary)
+        return glossary_sentence(self.glossary, language)
 
     def to_dict(self) -> Dict[str, Any]:
         return {

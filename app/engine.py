@@ -1234,7 +1234,7 @@ def _decode_options(model, config: TranscriptionConfig, language: Optional[str],
     )
     # Glossario: a differenza di initial_prompt (solo la prima finestra di 30 s con
     # condition_on_previous_text=False), hotwords vale per ogni finestra.
-    hotwords = dec.hotwords()
+    hotwords = dec.hotwords(language)
     if hotwords:
         if _accepts_kwarg(model.transcribe, "hotwords"):
             params["hotwords"] = hotwords
